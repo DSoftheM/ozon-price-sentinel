@@ -94,7 +94,35 @@ async function saveDashboardPreferences() {
     dashboardPrefs: { selectedIds: [...selectedIds], bargainMode, groupSeries },
   }));
 }
+// Keep navigation local to the dashboard tab. Price checks and redraws often
+// repeat the same view and must not create another step.
+const chartHistory = [];
+let lastChartView;
+function recordChartView() {
+  const view = JSON.stringify({ids: [...selectedIds].sort(), presetRange, selectedTimeRange, groupSeries});
+  if (view === lastChartView) return;
+  if (lastChartView) chartHistory.push(lastChartView);
+  lastChartView = view;
+}
+
+function previousChartView() {
+  if (!chartHistory.length) return;
+  lastChartView = chartHistory.pop();
+  const view = JSON.parse(lastChartView);
+  selectedIds = new Set(view.ids);
+  groupSeries = view.groupSeries;
+  presetRange = view.presetRange;
+  selectedTimeRange = view.selectedTimeRange;
+  viewStorage.setItem(rangeKey, presetRange);
+  if (selectedTimeRange) viewStorage.setItem(zoomKey, JSON.stringify(selectedTimeRange));
+  else viewStorage.removeItem(zoomKey);
+  void saveDashboardPreferences();
+  refreshOverview();
+  $("#overview [data-chart-back]").focus({preventScroll: true});
+}
+
 function refreshOverview() {
+  recordChartView();
   syncRangeLabel();
   for (const badge of $("#recent").querySelectorAll("[data-recent-id]")) {
     badge.setAttribute("aria-pressed", String(selectedIds.has(badge.dataset.recentId)));
@@ -121,7 +149,9 @@ function overview(products, range) {
     "Products with a shared group ID go together. For other products, the extension ignores recognized colors, sizes and quantities, then compares words. A shared opening or brand name makes a match more likely. Model numbers usually have to match. A product must match every member of its group.",
     "Товары с общим идентификатором группы объединяются сразу. У остальных расширение убирает из названий распознанные цвета, размеры и количество, затем сравнивает слова. Совпадения в начале названия или в бренде усиливают сходство. Номера моделей обычно должны совпадать. Каждый товар должен подходить ко всем остальным в группе."
   );
-  const actions = `<div class="series-actions">${selectedTimeRange ? `<button data-reset-time-range>${tr("Reset zoom", "Сбросить масштаб")}</button>` : ""}<button data-series-action="all">${tr("Select all", "Выбрать все")}</button><button data-series-action="clear">${tr("Clear", "Снять выбор")}</button><button type="button" data-toggle-grouping data-tip="${esc(groupingTip)}" aria-pressed="${groupSeries}">${tr("Group products", "Группировка")}</button></div>`;
+  const backLabel = tr("Previous chart view", "Предыдущий вид графика");
+  const back = `<button type="button" class="chart-back" data-chart-back aria-label="${backLabel}" data-tip="${backLabel}" ${chartHistory.length ? "" : "disabled"}>←</button>`;
+  const actions = `<div class="series-actions">${back}${selectedTimeRange ? `<button data-reset-time-range>${tr("Reset zoom", "Сбросить масштаб")}</button>` : ""}<button data-series-action="all">${tr("Select all", "Выбрать все")}</button><button data-series-action="clear">${tr("Clear", "Снять выбор")}</button><button type="button" data-toggle-grouping data-tip="${esc(groupingTip)}" aria-pressed="${groupSeries}">${tr("Group products", "Группировка")}</button></div>`;
   const byName = new Intl.Collator(language, { sensitivity: "base", numeric: true });
   const families = groupSeries ? productFamilies(allSeries, byName.compare)
     : [...allSeries].sort((a, b) => byName.compare(productName(a.product), productName(b.product)))
@@ -799,6 +829,10 @@ document.addEventListener("click", async (event) => {
     chrome.runtime
       .sendMessage({ type: "UNTRACK", id: remove.dataset.removeProduct })
       .then(render);
+    return;
+  }
+  if (event.target.closest?.("[data-chart-back]")) {
+    previousChartView();
     return;
   }
   if (event.target.closest?.("[data-reset-time-range]")) {

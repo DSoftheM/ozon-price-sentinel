@@ -897,3 +897,6 @@ html .alert-controls .alert-pause button[aria-pressed] {
 .family-toggle span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .family-toggle small { color: var(--muted); }
 .series-family .series-toggle { margin-inline-start: 17px; }
+
+.series-actions .chart-back { font-size: 16px; line-height: 1; }
+.series-actions .chart-back:disabled { opacity: .4; cursor: default; }

@@ -1,19 +1,22 @@
 # Ozon Price Sentinel
 
-A Chrome Manifest V3 extension that builds a local price history for Ozon products and alerts you when the target price is reached or a product is close to its recorded low.
+Расширение для Chrome сохраняет историю цен на Ozon и уведомляет, когда цена товара достигает цели или приближается к зафиксированному минимуму.
 
-## Install
+## Основные возможности
 
-1. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
-2. Click **Load unpacked** and select this folder.
-3. Open an Ozon product page. Once it has loaded, click the blue **Track price** button in the lower-right corner.
-4. Click the extension icon to see the watchlist, mini price charts, edit targets, or export CSV. Use **Settings** to set the near-minimum percentage and sound.
+- **Отслеживание с карточки Ozon.** Добавьте товар кнопкой «Отслеживать этот товар». После добавления рядом появится кнопка «Открыть график». Цены проверяются по расписанию или вручную — для одного товара либо всего списка.
+- **История цен на одном графике.** Сравнивайте товары по отклонению от их минимума, выбирайте период или выделяйте нужный участок мышью. Варианты товара можно выбрать общим чекбоксом или по отдельности. Точки другого цвета отмечают проверки, когда товара не было в наличии.
+- **Выгодные предложения.** Таблица показывает текущую, среднюю и минимальную цены. Сначала идут товары с ценой ближе к минимуму. По умолчанию средняя учитывает каждую уникальную цену один раз. В настройках можно включить расчёт по всем замерам.
+- **Ценовые уведомления.** Задайте условия срабатывания и период ожидания. Колокольчик открывает сводку по товарам. Для каждого товара можно отключить уведомления или поставить их на паузу с автоматическим возобновлением.
+- **Поиск.** На странице расширения можно искать по названию или артикулу даже в другой раскладке — например, запрос `dfpf` найдёт «ваза». В поисковой выдаче самого Ozon переключатель «Рейтинг 4,9+» оставляет товары с оценкой от 4,9.
+- **Управление историей.** Ошибочный замер можно удалить прямо с графика. Сжатие оставляет первую и последнюю точки в серии одинаковых цен и наличия. Перед применением видно, сколько места освободится, и можно скачать резервную копию.
+- **Резервные копии и синхронизация.** Данные хранятся локально. Можно экспортировать полную копию в JSON или только настройки, а также импортировать историю из другого трекера Ozon. При подключении Google Диска расширение объединяет изменения с нескольких компьютеров и сохраняет до пяти последних копий для каждого устройства.
 
-## Notes
+## Установка
 
-- Price history is stored locally in Chrome. When Google Drive sync is connected, the extension also stores compressed backups in the application data folder of the selected Google account.
-- Ozon regularly changes its page markup. The extractor tries structured product data first and uses visible price elements as a fallback. If it cannot see a price, reload the product page after it finishes loading.
-- Chrome service workers cannot silently fetch authenticated/dynamic Ozon prices reliably. The scheduled check refreshes tracked Ozon tabs that are open; visiting any tracked page records its latest price.
+1. Скачайте ZIP расширения со [страницы релизов](https://github.com/DSoftheM/ozon-price-sentinel/releases/latest) и распакуйте его.
+2. Откройте `chrome://extensions`, включите **Режим разработчика** и нажмите **Загрузить распакованное расширение**. Выберите папку с файлом `manifest.json`.
+3. Откройте карточку товара на Ozon и нажмите **Отслеживать этот товар**. Нажмите значок расширения в Chrome, чтобы открыть историю цен и таблицу предложений.
 
 ## Google Drive на нескольких компьютерах
 

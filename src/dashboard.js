@@ -1,0 +1,913 @@
+import { productFamilies } from "./product-families.js";
+import { isViewKey } from "./sync-model.js";
+import { viewStorage, viewReady } from "./view-storage.js";
+await viewReady;
+import "./instant-tip.js";
+import { initPanelSizes } from "./panel-sizes.js";
+import { initLanguage, language, tr } from "./language.js";
+import { productAlertsEnabled, averagePrice, getState, rubles, applyTheme, alertsReadyAt, shortName } from "./store.js";
+
+await initLanguage();
+initPanelSizes(document.querySelector(".dashboard-grid"));
+const overviewPanel = document.querySelector("#overview");
+function syncOverviewOffset() {
+  const top = overviewPanel.getBoundingClientRect().top + window.scrollY;
+  overviewPanel.style.setProperty("--overview-top", top + "px");
+}
+const headerSizes = new ResizeObserver(syncOverviewOffset);
+headerSizes.observe(document.querySelector("header"));
+headerSizes.observe(document.querySelector(".heading"));
+window.addEventListener("resize", syncOverviewOffset);
+syncOverviewOffset();
+
+const $ = (selector) => document.querySelector(selector);
+const esc = (value) =>
+  String(value || "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const fmt = (timestamp) =>
+  new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(timestamp);
+const date = (timestamp) =>
+  new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-GB", { day: "2-digit", month: "short" }).format(
+    timestamp,
+  );
+const COLORS = [
+  "#005bff",
+  "#e25d33",
+  "#8b5cf6",
+  "#008b68",
+  "#d18c00",
+  "#d63b7b",
+];
+let selectedIds = null;
+let displaySettings = {};
+function nameLabel(name, full = name) {
+  return `<span data-tip="${esc(full)}">${esc(shortName(name, displaySettings.nameLimit))}</span>`;
+}
+function fullName(product) {
+  return [...new Set([product.title, product.variantLabel].filter(Boolean))].join(" — ");
+}
+let visibleProducts = [];
+let catalog = [];
+let recentIds = [];
+function searchTerms(value) {
+  const en = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+  const ru = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
+  const query = value.trim().toLowerCase();
+  const swap = (from, to) => Array.from(query, c => from.includes(c) ? to[from.indexOf(c)] : c).join("");
+  return [query, swap(en, ru), swap(ru, en)].map(term => term.replaceAll("ё", "е"));
+}
+function showRecent() {
+  const badges = recentIds.map(id => catalog.find(p => p.id === id)).filter(Boolean);
+  $("#recent").innerHTML = badges.length ? `<span class="recent-label">${tr("Recently opened", "Недавно открытые")}</span>` + badges.map(p =>
+    `<button type="button" data-recent-id="${esc(p.id)}" aria-pressed="${selectedIds.has(p.id)}">${nameLabel(productName(p), fullName(p))}</button>`).join(" ") : "";
+}
+async function rememberProduct(id) {
+  recentIds = [id, ...recentIds.filter(item => item !== id)].slice(0, 8);
+  await navigator.locks.request("sentinel-state",()=>chrome.storage.local.set({recentProductIds: recentIds}));
+}
+async function openProduct(id) {
+  if (!catalog.some(p => p.id === id)) return;
+  if (!visibleProducts.some(p => p.id === id)) clearSearch();
+  selectedIds = new Set([id]);
+  await rememberProduct(id);
+  await saveDashboardPreferences();
+  await render();
+  $("#overview").scrollIntoView({block: "start"});
+}
+let selectedTimeRange = null;
+let comparisonChart = null;
+let comparisonData = null;
+let bargainMode = "percent";
+let groupSeries = true;
+let preferencesLoaded = false;
+
+async function saveDashboardPreferences() {
+  await navigator.locks.request("sentinel-state",()=>chrome.storage.local.set({
+    dashboardPrefs: { selectedIds: [...selectedIds], bargainMode, groupSeries },
+  }));
+}
+function refreshOverview() {
+  syncRangeLabel();
+  for (const badge of $("#recent").querySelectorAll("[data-recent-id]")) {
+    badge.setAttribute("aria-pressed", String(selectedIds.has(badge.dataset.recentId)));
+  }
+  for (const checkbox of document.querySelectorAll(".ranking-series")) {
+    checkbox.checked = selectedIds.has(checkbox.value);
+  }
+  $("#overview").innerHTML = overview(visibleProducts, presetRange);
+  for (const input of $("#overview").querySelectorAll(".family-toggle input[data-mixed]")) input.indeterminate = true;
+  renderComparisonChart();
+}
+
+function overview(products, range) {
+  const cutoff = selectedTimeRange?.min ?? (range === "all" ? 0 : Date.now() - Number(range) * 86400000);
+  const allSeries = products.map((product, i) => ({
+    product,
+    color: COLORS[i % COLORS.length],
+    history: (product.history || []).filter((x) => x.at >= cutoff && x.at <= (selectedTimeRange?.max ?? Infinity)),
+  }));
+  const series = allSeries.filter(
+    (item) => selectedIds.has(item.product.id) && item.history.length,
+  );
+  const groupingTip = tr(
+    "Products with a shared group ID go together. For other products, the extension ignores recognized colors, sizes and quantities, then compares words. A shared opening or brand name makes a match more likely. Model numbers usually have to match. A product must match every member of its group.",
+    "Товары с общим идентификатором группы объединяются сразу. У остальных расширение убирает из названий распознанные цвета, размеры и количество, затем сравнивает слова. Совпадения в начале названия или в бренде усиливают сходство. Номера моделей обычно должны совпадать. Каждый товар должен подходить ко всем остальным в группе."
+  );
+  const actions = `<div class="series-actions">${selectedTimeRange ? `<button data-reset-time-range>${tr("Reset zoom", "Сбросить масштаб")}</button>` : ""}<button data-series-action="all">${tr("Select all", "Выбрать все")}</button><button data-series-action="clear">${tr("Clear", "Снять выбор")}</button><button type="button" data-toggle-grouping data-tip="${esc(groupingTip)}" aria-pressed="${groupSeries}">${tr("Group products", "Группировка")}</button></div>`;
+  const byName = new Intl.Collator(language, { sensitivity: "base", numeric: true });
+  const families = groupSeries ? productFamilies(allSeries, byName.compare)
+    : [...allSeries].sort((a, b) => byName.compare(productName(a.product), productName(b.product)))
+      .map(item => ({members: [item]}));
+  const legend = '<div class="legend">' + families.map(({name, members}) => {
+    const multiple = members.length > 1;
+    const labels = members.map(({product, color}) => {
+      const label = productName(product);
+      const duplicate = multiple && members.some(other => other.product !== product && productName(other.product) === label);
+      return `<label class="series-toggle"><input type="checkbox" value="${esc(product.id)}" ${selectedIds.has(product.id) ? "checked" : ""}><i style="background:${color}"></i><span>${nameLabel(label, fullName(product))}${duplicate ? " · " + esc(product.id) : ""}</span></label>`;
+    }).join("");
+    if (!multiple) return labels;
+    const checked = members.filter(({product}) => selectedIds.has(product.id)).length;
+    return `<div class="series-family"><label class="family-toggle"><input type="checkbox" ${checked === members.length ? "checked" : ""} ${checked && checked < members.length ? "data-mixed" : ""}>${nameLabel(name)} <small>${checked}/${members.length}</small></label>${labels}</div>`;
+  }).join("") + "</div>";
+  if (!series.length) {
+    comparisonData = null;
+    return `<section class="overview"><div class="section-title"><div><h2>${tr("All products — one price chart", "История цен")}</h2><p>${tr("Select at least one product to show its history.", "Выберите хотя бы один товар с историей за этот период.")}</p></div>${actions}</div>${legend}</section>`;
+  }
+  // Products can cost hundreds or tens of thousands of rubles. A common absolute
+  // scale squashes inexpensive products into a flat line, so compare each series
+  // relative to its own recorded low. Hover cards retain the exact ruble price.
+  const withRelativePrices = series.map((item) => {
+    const lowPrice = Math.min(
+      ...item.product.history.map((entry) => entry.price),
+      item.product.price,
+    );
+    return {
+      ...item,
+      history: item.history.map((entry) => ({
+        ...entry,
+        relative: ((entry.price - lowPrice) / lowPrice) * 100,
+      })),
+    };
+  });
+  comparisonData = withRelativePrices;
+  return `<section class="overview"><div class="section-title"><div><h2>${tr("All products — one price chart", "История цен")}</h2><p>${tr("Each line is scaled relative to that product’s recorded low (0% = its lowest price). Drag across the chart to zoom in.", "Каждая линия показывает отклонение от минимума товара. Протяните мышью по графику, чтобы увеличить участок.")}</p></div>${actions}</div>${legend}<div class="comparison-chart chartjs-wrap"><canvas id="comparisonChart" aria-label="${tr("Combined relative price chart", "Сравнение цен")}"></canvas></div></section>`;
+}
+function renderComparisonChart() {
+  hideChartTooltip();
+  comparisonChart?.destroy();
+  comparisonChart = null;
+  const canvas = $("#comparisonChart");
+  if (!canvas || !comparisonData || !window.Chart) return;
+  let drag = null;
+  const chart = comparisonChart = new window.Chart(canvas, {
+    plugins: [{
+      id: "timeSelection",
+      afterDraw(chart) {
+        if (!drag || Math.abs(drag.end - drag.start) < 6) return;
+        const { top, bottom } = chart.chartArea;
+        chart.ctx.save();
+        chart.ctx.fillStyle = "rgba(64, 139, 255, 0.28)";
+        chart.ctx.fillRect(drag.start, top, drag.end - drag.start, bottom - top);
+        chart.ctx.restore();
+      },
+    }],
+    type: "line",
+    data: {
+      datasets: comparisonData.map(({ product, color, history }) => ({
+        label: shortName(productName(product), displaySettings.nameLimit),
+        fullName: fullName(product),
+        readyAt: alertsReadyAt(product, displaySettings),
+        productId: product.id,
+        productUrl: product.url,
+        data: history.map((point) => ({
+          x: point.at,
+          y: point.relative,
+          price: point.price,
+          inStock: point.inStock,
+        })),
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2,
+        pointRadius: ctx => ctx.raw?.inStock === false ? 4 : 1.5,
+        pointStyle: ctx => ctx.raw?.inStock === false ? "rectRot" : "circle",
+        pointBackgroundColor: ctx => ctx.raw?.inStock === false ? "#94a3b8" : color,
+        pointBorderColor: ctx => ctx.raw?.inStock === false ? "#475569" : color,
+        pointHoverRadius: 4,
+        pointHitRadius: 10,
+        tension: 0.12,
+      })),
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      normalized: true,
+      interaction: { mode: "nearest", intersect: false },
+      onClick: (_event, elements, chart) => {
+        if (!elements.length) return;
+        const id = chart.data.datasets[elements[0].datasetIndex].productId;
+        if (selectedIds.size === 1 && selectedIds.has(id)) return;
+        selectedIds = new Set([id]);
+        void saveDashboardPreferences();
+        requestAnimationFrame(refreshOverview);
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          enabled: false,
+          external: showChartTooltip,
+          displayColors: false,
+          padding: 12,
+          bodySpacing: 5,
+          filter: (_item, index) => index === 0,
+          callbacks: {
+            title: ([item]) => item.dataset.fullName || item.dataset.label,
+            label: item => {
+              return [
+                fmt(item.raw.x),
+                ...(item.raw.inStock === false ? [tr("Out of stock at this check", "На момент проверки товара не было в наличии")] : []),
+                tr("Price", "Цена") + ": " + rubles(item.raw.price),
+                tr("Above low", "Выше минимума") + ": " + item.raw.y.toLocaleString(language, { maximumFractionDigits: 1 }) + "%",
+              ];
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          type: "linear",
+          ...selectedTimeRange,
+          bounds: "data",
+          grid: { color: "#34445a" },
+          ticks: {
+            color: "#aab7ca",
+            count: context => Math.max(2, Math.min(32, Math.floor(context.chart.width / 82))),
+            maxRotation: 0,
+            autoSkipPadding: 10,
+            callback(value) {
+              const at = Number(value);
+              return this.max - this.min < 2 * dayInMs
+                ? new Date(at).toLocaleTimeString(language, {hour: "2-digit", minute: "2-digit"})
+                : date(at);
+            },
+          },
+        },
+        y: {
+          beginAtZero: true,
+          suggestedMax: displaySettings.axisMode === "minimum" ? displaySettings.axisMinimum : undefined,
+          title: {
+            display: true,
+            text: tr("Above recorded low", "Выше минимума"),
+            color: "#aab7ca",
+          },
+          grid: { color: "#34445a" },
+          ticks: { color: "#aab7ca", callback: (value) => `+${value}%` },
+        },
+      },
+    },
+  });
+  function pixelX(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * chart.width / rect.width;
+    return Math.max(chart.chartArea.left, Math.min(chart.chartArea.right, x));
+  }
+  canvas.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const y = (event.clientY - rect.top) * chart.height / rect.height;
+    const { left, right, top, bottom } = chart.chartArea;
+    const x = pixelX(event);
+    if (x <= left || x >= right || y < top || y > bottom) return;
+    drag = { start: x, end: x, pointer: event.pointerId };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (drag?.pointer !== event.pointerId) return;
+    drag.end = pixelX(event);
+    chart.draw();
+  });
+  canvas.addEventListener("pointerup", event => {
+    if (drag?.pointer !== event.pointerId) return;
+    const { start } = drag;
+    const end = pixelX(event);
+    drag = null;
+    if (Math.abs(end - start) < 6) { chart.draw(); return; }
+    const x = chart.scales.x;
+    selectedTimeRange = {
+      min: x.getValueForPixel(Math.min(start, end)),
+      max: x.getValueForPixel(Math.max(start, end)),
+    };
+    viewStorage.setItem(zoomKey, JSON.stringify(selectedTimeRange));
+    refreshOverview();
+  });
+  canvas.addEventListener("lostpointercapture", () => {
+    if (drag) { drag = null; chart.draw(); }
+  });
+}
+function deal(product) {
+  const low = Math.min(
+    ...(product.history || []).map((x) => x.price),
+    product.price,
+  );
+  const gap = product.price - low;
+  // 100% means current price equals its record low, so sorting descending surfaces
+  // the products that are currently closest to their own historical minimum.
+  const score = product.price ? (low / product.price) * 100 : 0;
+  return { low, gap, score, relativeGap: low ? gap / low : 0 };
+}
+function productName(product) {
+  // Variant cards already sit under the shared product heading. Keeping the
+  // option itself as the name makes legends and rankings readable.
+  return product.variantLabel || product.title;
+}
+function refreshPriceButton(product, compact = false) {
+  const label = tr("Refresh price", "Обновить цену");
+  return `<button type="button" class="refresh-one" data-refresh-one="${esc(product.id)}" data-tip="${label}" aria-label="${label} — ${esc(fullName(product))}">${compact ? "↻" : label}</button>`;
+}
+document.addEventListener("click", async event => {
+  const button = event.target.closest("[data-refresh-one]");
+  if (!button || button.disabled) return;
+  const compact = button.closest(".ranking-product");
+  button.disabled = true;
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "REFRESH_ONE", id: button.dataset.refreshOne });
+    if (!result?.ok) throw new Error(result?.error || tr("No response", "Нет ответа"));
+    button.dataset.tip = tr("Queued", "В очереди");
+    button.textContent = compact ? "✓" : button.dataset.tip;
+  } catch (error) {
+    alert(tr("Could not request price check: ", "Не удалось запустить проверку: ") + error.message);
+  } finally {
+    setTimeout(() => {
+      button.disabled = false;
+      button.dataset.tip = tr("Refresh price", "Обновить цену");
+      button.textContent = compact ? "↻" : button.dataset.tip;
+    }, 1800);
+  }
+});
+const dayInMs = 86400000;
+function daysRemaining(end, now) {
+  return Math.max(0, Math.ceil((end - now) / dayInMs));
+}
+const averageTip = document.querySelector("#averageTip");
+function showAverageTip(event) {
+  const cell = event.target.closest("[data-average-tip]");
+  if (!cell) return;
+  const { averageTip: message, difference } = cell.dataset;
+  if (difference) {
+    const [before, after] = message.split(difference);
+    const percent = document.createElement("strong");
+    percent.textContent = difference;
+    percent.style.color = getComputedStyle(cell).color;
+    averageTip.replaceChildren(before, percent, after);
+  } else {
+    averageTip.textContent = message;
+  }
+  averageTip.hidden = false;
+  const rect = cell.getBoundingClientRect();
+  const left = Math.max(4, Math.min(rect.left, innerWidth - averageTip.offsetWidth - 4));
+  const below = rect.bottom + 5;
+  averageTip.style.left = left + "px";
+  averageTip.style.top = (below + averageTip.offsetHeight <= innerHeight ? below : Math.max(0, rect.top - averageTip.offsetHeight - 5)) + "px";
+}
+function hideAverageTip() { averageTip.hidden = true; }
+const rankingPanel = document.querySelector("#ranking");
+rankingPanel.addEventListener("pointerover", showAverageTip);
+rankingPanel.addEventListener("focusin", showAverageTip);
+rankingPanel.addEventListener("pointerout", hideAverageTip);
+rankingPanel.addEventListener("focusout", hideAverageTip);
+document.addEventListener("scroll", hideAverageTip, true);
+document.addEventListener("keydown", event => { if (event.key === "Escape") hideAverageTip(); });
+
+function averagePriceCell(product) {
+  const { mean, count } = averagePrice(product, displaySettings.averageMode);
+  if (mean === null) return `<td tabindex="0" data-average-tip="${tr("No recorded prices yet.", "Пока нет замеров цены.")}">—</td>`;
+  const saving = product.price > 0 ? (1 - product.price / mean) * 100 : 0;
+  const green = Math.min(100, Math.max(0, (saving - displaySettings.averageStart) * 100 / (displaySettings.averageFull - displaySettings.averageStart)));
+  const difference = Math.abs(saving).toLocaleString(language, { maximumFractionDigits: 1 }) + "%";
+  let comparison = tr("Current price unavailable.", "Текущая цена пока неизвестна.");
+  if (product.price > 0) {
+    if (saving > 0) comparison = tr(`Current price is ${difference} below average.`, `Текущая цена ниже средней на ${difference}.`);
+    else if (saving < 0) comparison = tr(`Current price is ${difference} above average.`, `Текущая цена выше средней на ${difference}.`);
+    else comparison = tr("Current price equals the average.", "Текущая цена равна средней.");
+  }
+  const sample = displaySettings.averageMode !== "checks" ? "" : tr(` Price checks: ${count}.`, ` Замеров: ${count}.`);
+  const percentAttribute = product.price > 0 && saving !== 0 ? ` data-difference="${esc(difference)}"` : "";
+  return `<td tabindex="0" data-average-tip="${esc(comparison + sample)}"${percentAttribute} style="color:color-mix(in srgb, var(--muted), var(--average-green) ${green}%)">${rubles(mean)}</td>`;
+}
+
+let readyOnly = viewStorage.getItem("sentinel.readyOnly") === "true";
+function ranking(products) {
+  hideAverageTip();
+  const now = Date.now();
+  // A linked option is created before its own Ozon page has supplied a first
+  // price. It is pending, not a free product, so show it as such instead of 0 ₽.
+  const averageMethod = displaySettings.averageMode === "checks"
+    ? tr("Mean of all checks.", "Среднее по всем замерам.")
+    : tr("Each distinct price counts once.", "Каждая уникальная цена учитывается один раз.");
+  const waitDays = product => daysRemaining(alertsReadyAt(product, displaySettings, now), now);
+  const ranked = products.filter(p => !readyOnly || waitDays(p) === 0).sort((a, b) => {
+    const aPending = !(Number(a.price) > 0);
+    const bPending = !(Number(b.price) > 0);
+    if (aPending !== bPending) return aPending ? 1 : -1;
+    if (!aPending) {
+      const distance = bargainMode === "percent"
+        ? deal(b).score - deal(a).score
+        : deal(a).gap - deal(b).gap;
+      if (distance) return distance;
+    }
+    return waitDays(a) - waitDays(b);
+  });
+  const largestGap = Math.max(
+    ...ranked.map((product) => deal(product).relativeGap),
+    0.0001,
+  );
+  const description =
+    bargainMode === "percent"
+      ? tr("Sorted by percentage closeness to each product’s recorded low; ties are ordered by fewest days of waiting left.", "Сортировка по близости к минимуму. При равенстве выше товар, которому осталось меньше дней до конца ожидания.")
+      : tr("Sorted by the smallest absolute ₽ distance from each product’s recorded low, then by fewest days of waiting left.", "Сначала товары с наименьшей разницей в рублях между ценой и минимумом. При равенстве выше товар с меньшим остатком дней.");
+  const scoreHeader =
+    bargainMode === "percent" ? tr("Bargain score", "Близость к минимуму") : tr("Distance to low", "Разница с минимумом");
+  return `<section class="ranking"><div class="section-title"><div><h2>${tr("Best bargains now", "Выгодные предложения")}</h2><p>${description}</p></div><label class="mode-control"><input type="checkbox" id="readyOnly" ${readyOnly ? "checked" : ""}> ${tr("Warm-up complete only", "Только с завершённым периодом ожидания")}</label><label class="mode-control">${tr("Compare", "Сравнение")} <select id="bargainMode"><option value="percent" ${bargainMode === "percent" ? "selected" : ""}>${tr("By percent", "По процентам")}</option><option value="absolute" ${bargainMode === "absolute" ? "selected" : ""}>${tr("By ₽ amount", "По рублям")}</option></select></label></div><div class="table-scroll"><table><thead><tr><th>${tr("Chart", "График")}</th><th>#</th><th>${tr("Product", "Товар")}</th><th>${tr("Current", "Цена сейчас")}</th><th tabindex="0" data-average-tip="${esc(tr(`${averageMethod} Gray up to a saving of ${displaySettings.averageStart}%. Fully green at ${displaySettings.averageFull}% and above.`, `${averageMethod} Серый цвет при снижении до ${displaySettings.averageStart}% включительно или цене выше средней. Чем больше снижение, тем зеленее цвет. Насыщенный зелёный от ${displaySettings.averageFull}%.`))}">${tr("Average price", "Средняя цена")}</th><th>${tr("Record low", "Минимум")}</th><th>${tr("Above low", "Выше минимума")}</th><th>${scoreHeader}</th><th>${tr("Warm-up", "Период ожидания")}</th><th>${tr("Alerts", "Уведомления")}</th></tr></thead><tbody>${ranked
+    .map((p, i) => {
+      const pending = !(Number(p.price) > 0);
+      const d = deal(p);
+      const hue = Math.round(120 * (1 - d.relativeGap / largestGap));
+      const score =
+        bargainMode === "percent"
+          ? `${d.score.toFixed(1)}%`
+          : d.gap
+            ? `+${rubles(d.gap)}`
+            : "0 ₽";
+      const readyAt = alertsReadyAt(p, displaySettings, now);
+      const days = daysRemaining(readyAt, now);
+      const complete = days === 0;
+      const status = days + tr(days === 1 ? " day" : " days", " дн.");
+      const scoreFraction = Math.max(0, Math.min(1, (d.score - 50) / 50));
+      const scoreHue = 120 * scoreFraction ** 1.65;
+      const badgeLightness = 66 + 19 * scoreFraction;
+      const scoreStyle = bargainMode === "percent" && !pending
+        ? ` style="background-color:hsl(${scoreHue} 84% ${badgeLightness}%);color:hsl(${scoreHue} 75% 16%)"`
+        : "";
+      return `<tr><td><input class="ranking-series" type="checkbox" value="${esc(p.id)}" aria-label="${tr("Show on chart", "Показать на графике")} — ${esc(fullName(p))}" ${selectedIds.has(p.id) ? "checked" : ""}></td><td>${i + 1}</td><td><div class="ranking-product"><a class="table-product" href="#product-${p.id}">${nameLabel(productName(p), fullName(p))}</a> ${refreshPriceButton(p, true)} <button class="refresh-one" data-remove-product="${esc(p.id)}" data-tip="${tr("Stop tracking", "Перестать отслеживать")}" aria-label="${tr("Stop tracking", "Перестать отслеживать")} — ${esc(fullName(p))}">×</button></div></td><td><b>${pending ? tr("Checking…", "Проверяем…") : rubles(p.price)}</b></td>${averagePriceCell(p)}<td>${pending ? "—" : rubles(d.low)}</td><td class="above-low"${pending ? "" : ` style="color:hsl(${hue} 68% 46%)"`}>${pending ? tr("Awaiting price", "Ожидаем цену") : d.gap ? `+${rubles(d.gap)}` : tr("At record low", "Минимальная цена")}</td><td>${pending ? `<span class="tag">${tr("Pending", "В очереди")}</span>` : `<span class="tag good"${scoreStyle}>${score}</span>`}</td><td><span class="tag ${complete ? "good" : ""}">${status}</span></td><td>${alertControl(p)}</td></tr>`;
+    })
+    .join("") || `<tr><td colspan="10">${tr("No products have completed the warm-up period.", "У этих товаров ещё не закончился период ожидания.")}</td></tr>`}</tbody></table></div></section>`;
+}
+let rankingTimer;
+function updateRanking(products) {
+  clearTimeout(rankingTimer);
+  const panel = $("#ranking");
+  const positions = [".ranking", ".table-scroll"].map(selector => {
+    const el = panel.querySelector(selector);
+    return { selector, top: el?.scrollTop || 0, left: el?.scrollLeft || 0 };
+  });
+  panel.innerHTML = ranking(products);
+  for (const { selector, top, left } of positions)
+    panel.querySelector(selector)?.scrollTo(left, top);
+  const now = Date.now();
+  const remaining = products.map(p => alertsReadyAt(p, displaySettings, now) - now).filter(ms => ms > 0);
+  if (remaining.length) rankingTimer = setTimeout(() => updateRanking(products),
+    Math.min(...remaining.map(ms => (ms - 1) % dayInMs + 1)));
+}
+let pauseExpiryTimer;
+async function render() {
+  syncRangeLabel();
+  const state = await getState(),
+    allProducts = Object.values(state.products),
+    terms = searchTerms($("#search").value),
+    products = allProducts.filter(p => {
+      const name = [p.title, p.groupTitle, p.variantLabel, p.id].join(" ").toLowerCase().replaceAll("ё", "е");
+      return terms.some(term => name.includes(term));
+    });
+  if (!preferencesLoaded) {
+    const { dashboardPrefs = {}, recentProductIds = [] } =
+      await chrome.storage.local.get(["dashboardPrefs", "recentProductIds"]);
+    recentIds = recentProductIds;
+    groupSeries = dashboardPrefs.groupSeries !== false;
+    bargainMode =
+      dashboardPrefs.bargainMode === "absolute" ? "absolute" : "percent";
+    selectedIds = new Set(
+      dashboardPrefs.selectedIds || allProducts.map((product) => product.id),
+    );
+    preferencesLoaded = true;
+  }
+  if (!selectedIds)
+    selectedIds = new Set(products.map((product) => product.id));
+  displaySettings = state.settings;
+  visibleProducts = products;
+  catalog = allProducts;
+  clearTimeout(pauseExpiryTimer);
+  const now = Date.now();
+  const next = Math.min(...allProducts.map(p => p.alertsPausedUntil).filter(until => until > now));
+  if (Number.isFinite(next)) pauseExpiryTimer = setTimeout(() => {
+    render();
+    if (alertDialog.open) loadPriceAlerts();
+  }, Math.min(next - now + 1, 2147483647));
+  showRecent();
+  clearTimeout(rankingTimer);
+  applyTheme(state.settings.theme);
+  $("#subtitle").textContent = products.length
+    ? language === "ru" ? `Товаров под наблюдением: ${products.length}` : `${products.length} product${products.length === 1 ? "" : "s"} watched`
+    : tr("Track Ozon products to build your local price history.", "Добавьте товары Ozon, чтобы начать собирать историю цен.");
+  if (!products.length) {
+    $("#overview").innerHTML = "";
+    hideChartTooltip();
+    comparisonChart?.destroy();
+    comparisonChart = null;
+    $("#ranking").innerHTML = "";
+    $("#overview").replaceChildren($("#empty").content.cloneNode(true));
+    if (allProducts.length) {
+      $("#subtitle").textContent = tr("No matching products", "Товары не найдены");
+      $("#overview").textContent = tr("Try another name or SKU.", "Введите другое название или артикул.");
+    }
+    return;
+  }
+  refreshOverview();
+  updateRanking(products);
+}
+const tooltip = $("#tooltip");
+let hideTimer;
+let confirmingDeletion = false;
+function hideChartTooltip() {
+  clearTimeout(hideTimer);
+  confirmingDeletion = false;
+  tooltip.hidden = true;
+}
+function scheduleTooltipHide() {
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    if (!confirmingDeletion && !tooltip.matches(":hover, :focus-within")) hideChartTooltip();
+  }, 350);
+}
+function showChartTooltip({ chart, tooltip: model }) {
+  const point = model.dataPoints?.[0];
+  if (!model.opacity || !point) {
+    scheduleTooltipHide();
+    return;
+  }
+  clearTimeout(hideTimer);
+  if (!tooltip.hidden && (confirmingDeletion || tooltip.matches(":hover, :focus-within"))) return;
+  const title = document.createElement("strong");
+  title.textContent = model.title.join(" ");
+  const details = document.createElement("div");
+  details.textContent = model.body[0].lines.join("\n");
+  const ready = Date.now() >= point.dataset.readyAt;
+  const status = document.createElement("div");
+  status.className = ready ? "warmup-success" : "warmup-warning";
+  status.textContent = ready ? tr("Warm-up complete now", "Период ожидания прошёл")
+    : tr("Warm-up until ", "Период ожидания до ") + fmt(point.dataset.readyAt);
+  tooltip.replaceChildren(title, details, status);
+  const url = URL.parse(point.dataset.productUrl);
+  if (url?.protocol === "https:" && (url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"))) {
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = tr("Open on Ozon ↗", "Открыть на Ozon ↗");
+    tooltip.append(link);
+  }
+  const actions = document.createElement("div");
+  actions.className = "observation-actions";
+  function iconButton(label, path) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "observation-icon";
+    button.setAttribute("aria-label", label);
+    button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+    return button;
+  }
+  const remove = iconButton(tr("Delete observation", "Удалить замер"),
+    "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7");
+  const hide = iconButton(tr("Hide this product on the chart", "Скрыть этот товар на графике"),
+    "M3 3l18 18 M10 5.2A13 13 0 0 1 22 12a18 18 0 0 1-3 3.8 M6.4 6.4A18 18 0 0 0 2 12s3.5 7 10 7a12 12 0 0 0 5-1.2 M10 10a3 3 0 0 0 4 4");
+  hide.onclick = () => {
+    selectedIds.delete(point.dataset.productId);
+    void saveDashboardPreferences();
+    refreshOverview();
+  };
+  actions.append(remove, hide);
+  tooltip.append(actions);
+  remove.onclick = () => {
+    confirmingDeletion = true;
+    const question = document.createElement("div");
+    question.textContent = tr("Delete this observation?", "Удалить этот замер?") +
+      " " + fmt(point.raw.x) + " · " + rubles(point.raw.price);
+    const cancel = document.createElement("button");
+    cancel.textContent = tr("Cancel", "Отмена");
+    cancel.onclick = () => {
+      confirmingDeletion = false;
+      actions.replaceChildren(remove, hide);
+      remove.focus();
+    };
+    const confirm = document.createElement("button");
+    confirm.textContent = tr("Delete", "Удалить");
+    confirm.className = "confirm-delete";
+    confirm.onclick = async () => {
+      confirm.disabled = cancel.disabled = true;
+      try {
+        const result = await chrome.runtime.sendMessage({
+          type: "DELETE_OBSERVATION", id: point.dataset.productId, at: point.raw.x, price: point.raw.price,
+        });
+        if (!result?.ok && !result?.missing) throw new Error();
+        hideChartTooltip();
+        await render();
+      } catch {
+        question.textContent = tr("Could not delete the observation.", "Не удалось удалить замер.");
+        confirm.disabled = cancel.disabled = false;
+      }
+    };
+    actions.replaceChildren(question, cancel, confirm);
+    cancel.focus({ preventScroll: true });
+    tooltip.style.top = Math.max(4, Math.min(tooltip.offsetTop, innerHeight - tooltip.offsetHeight - 4)) + "px";
+  };
+  tooltip.hidden = false;
+  const rect = chart.canvas.getBoundingClientRect();
+  const x = rect.left + model.caretX, y = rect.top + model.caretY;
+  const w = tooltip.offsetWidth, h = tooltip.offsetHeight;
+  tooltip.style.left = Math.max(4, x + w + 6 < innerWidth ? x + 4 : x - w - 4) + "px";
+  tooltip.style.top = Math.max(4, Math.min(y - 12, innerHeight - h - 4)) + "px";
+}
+tooltip.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+tooltip.addEventListener("pointerleave", scheduleTooltipHide);
+tooltip.addEventListener("focusout", scheduleTooltipHide);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !tooltip.hidden) hideChartTooltip();
+});
+const rangeSelect = $("#range");
+const rangeKey = "sentinel.dashboardRange";
+const zoomKey = "sentinel.dashboardZoom";
+const savedRange = viewStorage.getItem(rangeKey);
+let presetRange = Array.from(rangeSelect.options).some(option => option.value === savedRange)
+  ? savedRange : rangeSelect.value;
+try {
+  const zoom = JSON.parse(viewStorage.getItem(zoomKey));
+  if (Number.isFinite(zoom?.min) && Number.isFinite(zoom.max) && zoom.min < zoom.max &&
+      zoom.min >= -8.64e15 && zoom.max <= 8.64e15) selectedTimeRange = zoom;
+} catch { viewStorage.removeItem(zoomKey); }
+
+function syncRangeLabel() {
+  let custom = rangeSelect.querySelector('option[value="custom"]');
+  if (!selectedTimeRange) {
+    custom?.remove();
+    rangeSelect.value = presetRange;
+    return;
+  }
+  const { min, max } = selectedTimeRange;
+  const sameDay = new Date(min).toDateString() === new Date(max).toDateString();
+  const formatter = new Intl.DateTimeFormat(language === "ru" ? "ru-RU" : "en-GB", {
+    dateStyle: "medium", ...(sameDay ? { timeStyle: "short" } : {}),
+  });
+  if (!custom) {
+    custom = new Option("", "custom");
+    rangeSelect.add(custom);
+  }
+  custom.textContent = formatter.formatRange(min, max);
+  rangeSelect.value = "custom";
+}
+function clearZoom() {
+  selectedTimeRange = null;
+  viewStorage.removeItem(zoomKey);
+}
+const dateDialog = $("#dateDialog");
+const dateStart = $("#dateStart");
+const dateEnd = $("#dateEnd");
+function dateInputValue(timestamp) {
+  const day = new Date(timestamp);
+  return new Date(day.getTime() - day.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+dateStart.oninput = () => { dateEnd.min = dateStart.value; };
+$("#dateCancel").onclick = () => dateDialog.close();
+$("#dateForm").onsubmit = event => {
+  event.preventDefault();
+  const start = new Date(dateStart.value + "T00:00:00");
+  const end = new Date(dateEnd.value + "T00:00:00");
+  end.setDate(end.getDate() + 1);
+  selectedTimeRange = { min: start.getTime(), max: end.getTime() - 1 };
+  viewStorage.setItem(zoomKey, JSON.stringify(selectedTimeRange));
+  dateDialog.close();
+  render();
+};
+rangeSelect.addEventListener("change", () => {
+  if (rangeSelect.value === "choose") {
+    syncRangeLabel();
+    const end = selectedTimeRange?.max ?? Date.now();
+    const earliest = presetRange === "all"
+      ? catalog.reduce((first, p) => (p.history || []).reduce((t, h) => Number.isFinite(Number(h?.at)) ? Math.min(t, Number(h.at)) : t, first), end)
+      : end - Number(presetRange) * dayInMs;
+    dateStart.value = dateInputValue(selectedTimeRange?.min ?? earliest);
+    dateEnd.value = dateInputValue(end);
+    dateEnd.min = dateStart.value;
+    // Open after Chrome has finished dismissing the select picker.
+    requestAnimationFrame(() => dateDialog.showModal());
+    return;
+  }
+  if (rangeSelect.value === "custom") return;
+  presetRange = rangeSelect.value;
+  clearZoom();
+  viewStorage.setItem(rangeKey, presetRange);
+  render();
+});
+const searchInput = $("#search");
+const searchKey = "sentinel.dashboardSearch";
+searchInput.value = viewStorage.getItem(searchKey) ?? "";
+function clearSearch() {
+  searchInput.value = "";
+  viewStorage.removeItem(searchKey);
+}
+searchInput.addEventListener("input", () => {
+  if (searchInput.value) viewStorage.setItem(searchKey, searchInput.value);
+  else viewStorage.removeItem(searchKey);
+  render();
+});
+$("#recent").addEventListener("click", event => {
+  const badge = event.target.closest("[data-recent-id]");
+  if (!badge) return;
+  const id = badge.dataset.recentId;
+  const adding = !selectedIds.has(id);
+  if (adding) selectedIds.add(id);
+  else selectedIds.delete(id);
+  void saveDashboardPreferences();
+  if (adding && !visibleProducts.some(p => p.id === id)) {
+    clearSearch();
+    void render();
+  } else {
+    refreshOverview();
+  }
+});
+document.addEventListener("click", async event => {
+  const link = event.target.closest("a");
+  const href = link?.getAttribute("href");
+  if (!href?.startsWith("#product-")) return;
+  event.preventDefault();
+  void openProduct(href.slice(9));
+});
+document.addEventListener("click", async event => {
+  const button = event.target.closest("[data-alert-mode]");
+  if (!button) return;
+  const group = button.closest("[data-product-alerts]");
+  const mode = button.dataset.alertMode;
+  const duration = group.querySelector("input");
+  if (mode === "pause" && !duration.reportValidity()) return;
+  button.disabled = true;
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: "PRODUCT_ALERTS", id: group.dataset.productAlerts, enabled: mode === "on",
+      permanent: mode === "off", days: duration.valueAsNumber,
+    });
+    if (!result?.ok) throw new Error();
+  } catch {
+    group.querySelector("[role=status]").textContent = tr("Could not save", "Не удалось сохранить");
+  } finally {
+    button.disabled = false;
+  }
+});
+document.addEventListener("change", (event) => {
+  if (!event.target.matches(".series-toggle input, .family-toggle input, .ranking-series")) return;
+  const inputs = event.target.closest(".family-toggle")
+    ? event.target.closest(".series-family").querySelectorAll(".series-toggle input")
+    : [event.target];
+  for (const input of inputs) {
+    if (event.target.checked) selectedIds.add(input.value);
+    else selectedIds.delete(input.value);
+  }
+  saveDashboardPreferences();
+  refreshOverview();
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id === "readyOnly") {
+    readyOnly = event.target.checked;
+    viewStorage.setItem("sentinel.readyOnly", String(readyOnly));
+    updateRanking(visibleProducts);
+    return;
+  }
+  if (event.target.id !== "bargainMode") return;
+  bargainMode = event.target.value;
+  saveDashboardPreferences();
+  updateRanking(visibleProducts);
+});
+document.addEventListener("click", async (event) => {
+  const remove = event.target.closest?.("[data-remove-product]");
+  if (remove) {
+    const item = catalog.find(p => p.id === remove.dataset.removeProduct);
+    if (!item || !confirm(tr(`Stop tracking “${fullName(item)}”? Restore it from Deleted products in Settings.`, `Перестать отслеживать «${fullName(item)}»? Его можно восстановить в настройках из раздела «Удалённые товары».`))) return;
+    chrome.runtime
+      .sendMessage({ type: "UNTRACK", id: remove.dataset.removeProduct })
+      .then(render);
+    return;
+  }
+  if (event.target.closest?.("[data-reset-time-range]")) {
+    clearZoom();
+    render();
+    return;
+  }
+  if (event.target.closest?.("[data-toggle-grouping]")) {
+    groupSeries = !groupSeries;
+    await saveDashboardPreferences();
+    refreshOverview();
+    $("#overview [data-toggle-grouping]").focus({preventScroll: true});
+    return;
+  }
+  const button = event.target.closest?.("[data-series-action]");
+  if (!button) return;
+  selectedIds =
+    button.dataset.seriesAction === "all"
+      ? new Set(visibleProducts.map((product) => product.id))
+      : new Set();
+  saveDashboardPreferences();
+  refreshOverview();
+});
+$("#settings").onclick = () => $("#settingsDialog").showModal();
+$("#closeSettings").onclick = () => $("#settingsDialog").close();
+$("#refresh").onclick = async () => {
+  $("#refresh").textContent = tr("Checking…", "Проверяем…");
+  await chrome.runtime.sendMessage({ type: "REFRESH" });
+  setTimeout(() => {
+    $("#refresh").textContent = tr("↻ Check now", "↻ Проверить");
+    render();
+  }, 800);
+};
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.driveReplica && (changes.dashboardPrefs || changes.recentProductIds || Object.keys(changes).some(isViewKey))) {
+    location.reload();
+    return;
+  }
+  if (area === "local" && (changes.products || changes.settings)) render();
+});
+document.addEventListener("languagechange", render);
+async function openRequestedChart() {
+  if (!location.hash.startsWith("#chart=")) return;
+  const id = new URLSearchParams(location.hash.slice(1)).get("chart");
+  history.replaceState(null, "", location.pathname + location.search);
+  document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
+  await openProduct(id);
+}
+window.addEventListener("hashchange", openRequestedChart);
+render().then(openRequestedChart);
+
+
+const alertDialog = document.createElement("dialog");
+alertDialog.className = "price-alert-list";
+alertDialog.setAttribute("aria-labelledby", "priceAlertsTitle");
+alertDialog.setAttribute("closedby", "any");
+document.body.append(alertDialog);
+
+function alertControl(product, days = displaySettings.pauseDays) {
+  const enabled = productAlertsEnabled(product);
+  const until = product.alertsPausedUntil;
+  const note = !enabled && until > Date.now()
+    ? `<small class="pause-until">${tr("Until ", "До ")}${fmt(until)}</small>` : "";
+  const active = enabled ? "on" : product.notificationsEnabled === false ? "off" : "pause";
+  const action = (mode, label, tip) => `<button type="button" data-alert-mode="${mode}" aria-pressed="${mode === active}" data-tip="${tip}">${label}</button>`;
+  return `<div class="alert-controls" data-product-alerts="${esc(product.id)}" role="group" aria-label="${esc(fullName(product))}">
+    ${action("on", tr("On", "Вкл"), tr("Enable notifications", "Включить уведомления"))}
+    ${action("off", tr("Off", "Выкл"), tr("Turn off indefinitely", "Выключить бессрочно"))}
+    <span class="alert-pause">
+      ${action("pause", tr("Pause for", "Пауза на"), tr("Pause for the specified number of days", "Выключить на указанный срок"))}
+      <label><input type="number" min="1" max="3650" required value="${Number(days)}" aria-label="${tr("Pause duration in days", "Срок паузы в днях")}"> ${tr("days", "дн.")}</label>
+    </span>
+    <small role="status"></small></div>${note}`;
+}
+function showPriceAlert(entry, products, pauseDays) {
+  if (typeof entry === "string") return `<tr><td colspan="4">${esc(entry)}</td></tr>`;
+  const url = URL.parse(entry.url);
+  const safeLink = url?.protocol === "https:" && (url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"));
+  const name = safeLink
+    ? `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(entry.title)} ↗</a>`
+    : esc(entry.title);
+  const signals = [];
+  if (entry.targetHit) signals.push(tr("Target reached", "Цель достигнута") + ` · ${rubles(entry.target)}`);
+  if (entry.nearLow) {
+    const gap = entry.price - entry.min;
+    signals.push(gap > 0
+      ? tr("Above minimum by ", "Выше минимума на ") + rubles(gap)
+      : tr("At record low", "По минимальной цене"));
+  }
+  return `<tr><td class="alert-product">${name}
+    <div class="alert-signals">${(signals.length ? signals : [entry.reason]).map(label => `<span>${esc(label)}</span>`).join("")}</div></td>
+    <td><strong>${rubles(entry.price)}</strong></td><td>${entry.average > 0 ? rubles(entry.average) : "—"}</td>
+    <td>${Object.hasOwn(products, entry.id) ? alertControl(products[entry.id], pauseDays) : "—"}</td></tr>`;
+}
+async function loadPriceAlerts(open = false) {
+  const { latestPriceAlert = [], latestPriceAlertAt } = await chrome.storage.session.get(["latestPriceAlert", "latestPriceAlertAt"]);
+  if (!open && !alertDialog.open) return;
+  const { products, settings } = await getState();
+  alertDialog.innerHTML = `<div class="alert-heading"><div><h2 id="priceAlertsTitle">${tr("Price alerts", "Ценовые уведомления")}</h2>
+    <small>${tr("Products", "Товаров")} · ${latestPriceAlert.length}${latestPriceAlertAt ? " · " + fmt(latestPriceAlertAt) : ""}</small></div>
+    <button type="button" aria-label="${tr("Close", "Закрыть")}">×</button></div>
+    ${latestPriceAlert.length ? `<table class="alert-prices"><thead><tr><th scope="col">${tr("Product", "Товар")}</th><th scope="col">${tr("Current price", "Цена сейчас")}</th><th scope="col">${tr("Average price", "Средняя цена")}</th><th scope="col">${tr("Alerts", "Уведомления")}</th></tr></thead>
+    <tbody>${latestPriceAlert.map(entry => showPriceAlert(entry, products, settings.pauseDays)).join("")}</tbody></table>` : `<p class="alert-empty">${tr("No price alerts yet.", "Ценовых уведомлений пока нет.")}</p>`}`;
+  alertDialog.querySelector("button").onclick = () => alertDialog.close();
+  if (!alertDialog.open) alertDialog.showModal();
+}
+$("#priceAlerts").onclick = () => loadPriceAlerts(true);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if ((area === "session" && changes.latestPriceAlert) || (area === "local" && (changes.products || changes.settings) && alertDialog.open)) loadPriceAlerts();
+});
+document.addEventListener("languagechange", () => loadPriceAlerts());
+loadPriceAlerts(location.hash === "#price-alerts");

@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Ozon Price Sentinel — Dashboard</title>
+    <link rel="stylesheet" href="src/dashboard.css" />
+    <link rel="stylesheet" href="src/language.css" />
+    <link rel="stylesheet" href="src/select.css" />
+  <link rel="stylesheet" href="src/instant-tip.css"></head>
+  <body>
+    <header>
+      <a class="brand" href="#"
+        >◈ <span>Price Sentinel<small>Ozon dashboard</small></span></a
+      >
+      <div class="actions">
+        <div id="language" role="radiogroup" aria-label="Language / Язык">
+          <label data-tip="English"><input type="radio" name="language" value="en" aria-label="English"><span>EN</span></label>
+          <label data-tip="Русский"><input type="radio" name="language" value="ru" aria-label="Русский"><span>РУ</span></label>
+        </div>
+        <button id="refresh">↻ Check open tabs</button>
+      </div>
+      <button id="priceAlerts" type="button" aria-label="Price alerts" data-tip="Price alerts" aria-haspopup="dialog">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 9a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9ZM10 21a2.4 2.4 0 0 0 4 0"/>
+        </svg>
+      </button>
+      <button id="settings" type="button" aria-label="Settings" data-tip="Settings" aria-haspopup="dialog" aria-controls="settingsDialog">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10.1 2h3.8l.6 2.4 1.5.9 2.4-.7 1.9 3.3-1.8 1.7v1.8l1.8 1.7-1.9 3.3-2.4-.7-1.5.9-.6 2.4h-3.8l-.6-2.4-1.5-.9-2.4.7-1.9-3.3 1.8-1.7V9.6L3.7 7.9l1.9-3.3 2.4.7 1.5-.9Z" transform="translate(0 1.5)"/>
+          <circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
+    </header>
+    <main>
+      <section class="heading">
+        <div>
+          <h1>Your price intelligence</h1>
+          <p id="subtitle">Loading your watchlist…</p>
+        </div>
+        <input id="search" type="search" aria-label="Search products" placeholder="Search by product name or SKU" />
+        <label class="filter"
+          >Show
+          <select id="range">
+            <option value="all">All history</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="choose">Choose dates…</option>
+          </select></label
+        >
+        <nav id="recent" aria-label="Recently opened products"></nav>
+      </section>
+      <section class="dashboard-grid">
+        <aside id="overview" class="chart-column"></aside>
+        <div class="dashboard-side">
+          <section id="ranking"></section>
+        </div>
+      </section>
+    </main>
+    <template id="empty"
+      ><section class="empty">
+        <div>◈</div>
+        <h2>Nothing is being watched yet</h2>
+        <p>
+          Open an Ozon product page and choose <b>Track price</b>. Its full
+          check history and alerts will appear here.
+        </p>
+      </section></template
+    >
+    <div id="averageTip" role="tooltip" hidden></div>
+    <div id="tooltip" class="point-tooltip" hidden></div>
+    <dialog id="dateDialog" aria-labelledby="dateHeading" closedby="any">
+      <form id="dateForm">
+        <h2 id="dateHeading">Choose dates</h2>
+        <div class="date-fields">
+          <label>Start date<input id="dateStart" type="date" required></label>
+          <label>End date<input id="dateEnd" type="date" required></label>
+        </div>
+        <footer><button type="button" id="dateCancel">Cancel</button><button type="submit">Apply</button></footer>
+      </form>
+    </dialog>
+    <dialog id="settingsDialog" aria-label="Settings" closedby="any">
+      <div class="settings-bar">
+        <strong>Settings</strong>
+        <span id="saveStatus" role="status"></span>
+        <button id="closeSettings" aria-label="Close settings" data-tip="Close settings" autofocus>×</button>
+      </div>
+      <iframe src="options.html" aria-label="Settings"></iframe>
+    </dialog>
+    <script src="vendor/chart.umd.js"></script>
+    <script type="module" src="src/dashboard.js"></script>
+  </body>
+</html>

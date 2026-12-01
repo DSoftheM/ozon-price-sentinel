@@ -1,0 +1,37 @@
+.ops-product-actions {
+  position: fixed;
+  z-index: 2147483647;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: calc(100vw - 40px);
+}
+.ops-track, .ops-chart {
+  border: 0;
+  border-radius: 22px;
+  background: #005bff;
+  color: #fff;
+  padding: 12px 17px;
+  font:
+    600 14px Arial,
+    sans-serif;
+  box-shadow: 0 4px 16px #005bff66;
+  cursor: pointer;
+}
+.ops-track:hover, .ops-chart:hover {
+  background: #004dd6;
+}
+.ops-track[hidden], .ops-chart[hidden] { display: none !important; }
+.ops-tracked, .ops-tracked:hover {
+  background: #185a41;
+  box-shadow: 0 4px 16px #123c3833;
+  cursor: default;
+}
+.ops-track:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}

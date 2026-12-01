@@ -1,0 +1,16 @@
+.instant-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(22rem, calc(100vw - 8px));
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid #52627a;
+  border-radius: 7px;
+  background: #182333;
+  color: #fff;
+  box-shadow: 0 3px 12px #0003;
+  font: 13px/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

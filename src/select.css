@@ -1,0 +1,29 @@
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select {
+    cursor: pointer;
+    align-items: center;
+    gap: 12px;
+    transition: border-color .12s;
+  }
+  select:hover, select:open { border-color: #6499fa; }
+  select::picker-icon { color: #7287a9; transition: rotate .14s; }
+  select:open::picker-icon { rotate: 180deg; }
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid #cad5e5;
+    border-radius: 12px;
+    background: #fff;
+    color: #1c2d46;
+    box-shadow: 0 8px 24px #16233a26;
+  }
+  option { border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+  option:hover, option:focus-visible { background: #edf3fe; }
+  option:checked { color: #154ead; background: #e3edff; }
+  html[data-theme="dark"] ::picker(select) {
+    background: #202d40; color: #edf2fa; border-color: #43516a;
+  }
+  html[data-theme="dark"] option:is(:hover, :focus-visible) { background: #32435c; }
+  html[data-theme="dark"] option:checked { color: #bbd4ff; background: #30486c; }
+}

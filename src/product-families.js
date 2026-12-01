@@ -61,6 +61,7 @@ export function productFamilies(series, compare) {
     byId.get(key).push(item);
   }
   const inferred = [], families = [];
+  const paperTowels = [];
   for (const members of byId.values()) {
     const first = members[0].product;
     if (members.length > 1 || (first.groupId && String(first.groupId) !== String(first.id))) {
@@ -68,8 +69,13 @@ export function productFamilies(series, compare) {
       continue;
     }
     const name = baseName(first.title);
+    if (/^(?:бумажные полотенца|полотенца бумажные)(?![\p{L}\d])/iu.test(name)) {
+      paperTowels.push(members[0]);
+      continue;
+    }
     inferred.push({item:members[0], name, signature:profile(name)});
   }
+  if (paperTowels.length) families.push({name:"Бумажные полотенца", members:paperTowels});
   // Prefer specific names as anchors. Require a match to every member to avoid
   // a generic listing bridging two unrelated groups.
   inferred.sort((a,b) => b.signature.words.length - a.signature.words.length || compare(a.name,b.name));

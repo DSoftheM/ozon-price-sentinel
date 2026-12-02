@@ -85,13 +85,12 @@ async function openProduct(id) {
 let selectedTimeRange = null;
 let comparisonChart = null;
 let comparisonData = null;
-let bargainMode = "percent";
 let groupSeries = true;
 let preferencesLoaded = false;
 
 async function saveDashboardPreferences() {
   await navigator.locks.request("sentinel-state",()=>chrome.storage.local.set({
-    dashboardPrefs: { selectedIds: [...selectedIds], bargainMode, groupSeries },
+    dashboardPrefs: { selectedIds: [...selectedIds], groupSeries },
   }));
 }
 // Keep navigation local to the dashboard tab. Price checks and redraws often
@@ -167,10 +166,6 @@ function overview(products, range) {
     const checked = members.filter(({product}) => selectedIds.has(product.id)).length;
     return `<div class="series-family"><label class="family-toggle"><input type="checkbox" ${checked === members.length ? "checked" : ""} ${checked && checked < members.length ? "data-mixed" : ""}>${nameLabel(name)} <small>${checked}/${members.length}</small></label>${labels}</div>`;
   }).join("") + "</div>";
-  if (!series.length) {
-    comparisonData = null;
-    return `<section class="overview"><div class="section-title"><div><h2>${tr("All products — one price chart", "История цен")}</h2><p>${tr("Select at least one product to show its history.", "Выберите хотя бы один товар с историей за этот период.")}</p></div>${actions}</div>${legend}</section>`;
-  }
   // Products can cost hundreds or tens of thousands of rubles. A common absolute
   // scale squashes inexpensive products into a flat line, so compare each series
   // relative to its own recorded low. Hover cards retain the exact ruble price.
@@ -188,7 +183,7 @@ function overview(products, range) {
     };
   });
   comparisonData = withRelativePrices;
-  return `<section class="overview"><div class="section-title"><div><h2>${tr("All products — one price chart", "История цен")}</h2><p>${tr("Each line is scaled relative to that product’s recorded low (0% = its lowest price). Drag across the chart to zoom in.", "Каждая линия показывает отклонение от минимума товара. Протяните мышью по графику, чтобы увеличить участок.")}</p></div>${actions}</div>${legend}<div class="comparison-chart chartjs-wrap"><canvas id="comparisonChart" aria-label="${tr("Combined relative price chart", "Сравнение цен")}"></canvas></div></section>`;
+  return `<section class="overview"><div class="section-title"><div><h2>${tr("All products — one price chart", "История цен")}</h2></div>${actions}</div>${legend}<div class="comparison-chart chartjs-wrap"><canvas id="comparisonChart" aria-label="${tr("Combined relative price chart", "Сравнение цен")}"></canvas></div></section>`;
 }
 function renderComparisonChart() {
   hideChartTooltip();
@@ -274,6 +269,7 @@ function renderComparisonChart() {
         x: {
           type: "linear",
           ...selectedTimeRange,
+          display: comparisonData.length > 0,
           bounds: "data",
           grid: { color: "#34445a" },
           ticks: {
@@ -429,7 +425,7 @@ function averagePriceCell(product) {
   }
   const sample = displaySettings.averageMode !== "checks" ? "" : tr(` Price checks: ${count}.`, ` Замеров: ${count}.`);
   const percentAttribute = product.price > 0 && saving !== 0 ? ` data-difference="${esc(difference)}"` : "";
-  return `<td tabindex="0" data-average-tip="${esc(comparison + sample)}"${percentAttribute} style="color:color-mix(in srgb, var(--muted), var(--average-green) ${green}%)">${rubles(mean)}</td>`;
+  return `<td tabindex="0" data-average-tip="${esc(comparison + sample)}"${percentAttribute} style="color:color-mix(in srgb, var(--muted), var(--average-green) ${green}%)">${rubles(Math.round(mean))}</td>`;
 }
 
 let readyOnly = viewStorage.getItem("sentinel.readyOnly") === "true";
@@ -447,9 +443,7 @@ function ranking(products) {
     const bPending = !(Number(b.price) > 0);
     if (aPending !== bPending) return aPending ? 1 : -1;
     if (!aPending) {
-      const distance = bargainMode === "percent"
-        ? deal(b).score - deal(a).score
-        : deal(a).gap - deal(b).gap;
+      const distance = deal(b).score - deal(a).score;
       if (distance) return distance;
     }
     return waitDays(a) - waitDays(b);
@@ -458,23 +452,14 @@ function ranking(products) {
     ...ranked.map((product) => deal(product).relativeGap),
     0.0001,
   );
-  const description =
-    bargainMode === "percent"
-      ? tr("Sorted by percentage closeness to each product’s recorded low; ties are ordered by fewest days of waiting left.", "Сортировка по близости к минимуму. При равенстве выше товар, которому осталось меньше дней до конца ожидания.")
-      : tr("Sorted by the smallest absolute ₽ distance from each product’s recorded low, then by fewest days of waiting left.", "Сначала товары с наименьшей разницей в рублях между ценой и минимумом. При равенстве выше товар с меньшим остатком дней.");
-  const scoreHeader =
-    bargainMode === "percent" ? tr("Bargain score", "Близость к минимуму") : tr("Distance to low", "Разница с минимумом");
-  return `<section class="ranking"><div class="section-title"><div><h2>${tr("Best bargains now", "Выгодные предложения")}</h2><p>${description}</p></div><label class="mode-control"><input type="checkbox" id="readyOnly" ${readyOnly ? "checked" : ""}> ${tr("Warm-up complete only", "Только с завершённым периодом ожидания")}</label><label class="mode-control">${tr("Compare", "Сравнение")} <select id="bargainMode"><option value="percent" ${bargainMode === "percent" ? "selected" : ""}>${tr("By percent", "По процентам")}</option><option value="absolute" ${bargainMode === "absolute" ? "selected" : ""}>${tr("By ₽ amount", "По рублям")}</option></select></label></div><div class="table-scroll"><table><thead><tr><th>${tr("Chart", "График")}</th><th>#</th><th>${tr("Product", "Товар")}</th><th>${tr("Current", "Цена сейчас")}</th><th tabindex="0" data-average-tip="${esc(tr(`${averageMethod} Gray up to a saving of ${displaySettings.averageStart}%. Fully green at ${displaySettings.averageFull}% and above.`, `${averageMethod} Серый цвет при снижении до ${displaySettings.averageStart}% включительно или цене выше средней. Чем больше снижение, тем зеленее цвет. Насыщенный зелёный от ${displaySettings.averageFull}%.`))}">${tr("Average price", "Средняя цена")}</th><th>${tr("Record low", "Минимум")}</th><th>${tr("Above low", "Выше минимума")}</th><th>${scoreHeader}</th><th>${tr("Warm-up", "Период ожидания")}</th><th>${tr("Alerts", "Уведомления")}</th></tr></thead><tbody>${ranked
+  const description = tr("Sorted by percentage closeness to each product’s recorded low; ties are ordered by fewest days of waiting left.", "Сортировка по близости к минимуму. При равенстве выше товар, которому осталось меньше дней до конца ожидания.");
+  const scoreHeader = tr("Bargain score", "Близость к минимуму");
+  return `<section class="ranking"><div class="section-title"><div><h2>${tr("Best bargains now", "Выгодные предложения")}</h2><p>${description}</p></div><label class="mode-control"><input type="checkbox" id="readyOnly" ${readyOnly ? "checked" : ""}> ${tr("Warm-up complete only", "Только с завершённым периодом ожидания")}</label></div><div class="table-scroll"><table><thead><tr><th>${tr("Chart", "График")}</th><th>#</th><th>${tr("Product", "Товар")}</th><th>${tr("Current", "Цена сейчас")}</th><th tabindex="0" data-average-tip="${esc(tr(`${averageMethod} Gray up to a saving of ${displaySettings.averageStart}%. Fully green at ${displaySettings.averageFull}% and above.`, `${averageMethod} Серый цвет при снижении до ${displaySettings.averageStart}% включительно или цене выше средней. Чем больше снижение, тем зеленее цвет. Насыщенный зелёный от ${displaySettings.averageFull}%.`))}">${tr("Average price", "Средняя цена")}</th><th>${tr("Record low", "Минимум")}</th><th>${tr("Above low", "Выше минимума")}</th><th>${scoreHeader}</th><th>${tr("Warm-up", "Период ожидания")}</th><th>${tr("Alerts", "Уведомления")}</th></tr></thead><tbody>${ranked
     .map((p, i) => {
       const pending = !(Number(p.price) > 0);
       const d = deal(p);
       const hue = Math.round(120 * (1 - d.relativeGap / largestGap));
-      const score =
-        bargainMode === "percent"
-          ? `${d.score.toFixed(1)}%`
-          : d.gap
-            ? `+${rubles(d.gap)}`
-            : "0 ₽";
+      const score = `${d.score.toFixed(1)}%`;
       const readyAt = alertsReadyAt(p, displaySettings, now);
       const days = daysRemaining(readyAt, now);
       const complete = days === 0;
@@ -482,10 +467,15 @@ function ranking(products) {
       const scoreFraction = Math.max(0, Math.min(1, (d.score - 50) / 50));
       const scoreHue = 120 * scoreFraction ** 1.65;
       const badgeLightness = 66 + 19 * scoreFraction;
-      const scoreStyle = bargainMode === "percent" && !pending
+      const scoreStyle = !pending
         ? ` style="background-color:hsl(${scoreHue} 84% ${badgeLightness}%);color:hsl(${scoreHue} 75% 16%)"`
         : "";
-      return `<tr><td><input class="ranking-series" type="checkbox" value="${esc(p.id)}" aria-label="${tr("Show on chart", "Показать на графике")} — ${esc(fullName(p))}" ${selectedIds.has(p.id) ? "checked" : ""}></td><td>${i + 1}</td><td><div class="ranking-product"><a class="table-product" href="#product-${p.id}">${nameLabel(productName(p), fullName(p))}</a> ${refreshPriceButton(p, true)} <button class="refresh-one" data-remove-product="${esc(p.id)}" data-tip="${tr("Stop tracking", "Перестать отслеживать")}" aria-label="${tr("Stop tracking", "Перестать отслеживать")} — ${esc(fullName(p))}">×</button></div></td><td><b>${pending ? tr("Checking…", "Проверяем…") : rubles(p.price)}</b></td>${averagePriceCell(p)}<td>${pending ? "—" : rubles(d.low)}</td><td class="above-low"${pending ? "" : ` style="color:hsl(${hue} 68% 46%)"`}>${pending ? tr("Awaiting price", "Ожидаем цену") : d.gap ? `+${rubles(d.gap)}` : tr("At record low", "Минимальная цена")}</td><td>${pending ? `<span class="tag">${tr("Pending", "В очереди")}</span>` : `<span class="tag good"${scoreStyle}>${score}</span>`}</td><td><span class="tag ${complete ? "good" : ""}">${status}</span></td><td>${alertControl(p)}</td></tr>`;
+      const url = URL.parse(p.url);
+      const site = url?.hostname === "aliexpress.ru" ? "AliExpress" : "Ozon";
+      const label = tr(`Open on ${site}`, `Открыть на ${site}`);
+      const external = url?.protocol === "https:" && ["aliexpress.ru", "www.ozon.ru", "ozon.ru"].includes(url.hostname)
+        ? `<a class="shop-link" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" data-tip="${label}">↗</a>` : "<span></span>";
+      return `<tr><td><input class="ranking-series" type="checkbox" value="${esc(p.id)}" aria-label="${tr("Show on chart", "Показать на графике")} — ${esc(fullName(p))}" ${selectedIds.has(p.id) ? "checked" : ""}></td><td>${i + 1}</td><td><div class="ranking-product"><a class="table-product" href="#product-${p.id}">${nameLabel(productName(p), fullName(p))}</a> ${external} ${refreshPriceButton(p, true)} <button class="refresh-one" data-remove-product="${esc(p.id)}" data-tip="${tr("Stop tracking", "Перестать отслеживать")}" aria-label="${tr("Stop tracking", "Перестать отслеживать")} — ${esc(fullName(p))}">×</button></div></td><td><b>${pending ? tr("Checking…", "Проверяем…") : rubles(p.price)}</b></td>${averagePriceCell(p)}<td>${pending ? "—" : rubles(d.low)}</td><td class="above-low"${pending ? "" : ` style="color:hsl(${hue} 68% 46%)"`}>${pending ? tr("Awaiting price", "Ожидаем цену") : d.gap ? `+${rubles(d.gap)}` : tr("At record low", "Минимальная цена")}</td><td>${pending ? `<span class="tag">${tr("Pending", "В очереди")}</span>` : `<span class="tag good"${scoreStyle}>${score}</span>`}</td><td><span class="tag ${complete ? "good" : ""}">${status}</span></td><td>${alertControl(p)}</td></tr>`;
     })
     .join("") || `<tr><td colspan="10">${tr("No products have completed the warm-up period.", "У этих товаров ещё не закончился период ожидания.")}</td></tr>`}</tbody></table></div></section>`;
 }
@@ -520,8 +510,6 @@ async function render() {
       await chrome.storage.local.get(["dashboardPrefs", "recentProductIds"]);
     recentIds = recentProductIds;
     groupSeries = dashboardPrefs.groupSeries !== false;
-    bargainMode =
-      dashboardPrefs.bargainMode === "absolute" ? "absolute" : "percent";
     selectedIds = new Set(
       dashboardPrefs.selectedIds || allProducts.map((product) => product.id),
     );
@@ -542,9 +530,9 @@ async function render() {
   showRecent();
   clearTimeout(rankingTimer);
   applyTheme(state.settings.theme);
-  $("#subtitle").textContent = products.length
-    ? language === "ru" ? `Товаров под наблюдением: ${products.length}` : `${products.length} product${products.length === 1 ? "" : "s"} watched`
-    : tr("Track Ozon products to build your local price history.", "Добавьте товары Ozon, чтобы начать собирать историю цен.");
+  const total = allProducts.length;
+  $("#subtitle").textContent = tr(`${total} product${total === 1 ? "" : "s"} watched`, `Товаров под наблюдением: ${total}`);
+  $("#clearSearch").ariaLabel = tr("Clear search", "Очистить поиск");
   if (!products.length) {
     $("#overview").innerHTML = "";
     hideChartTooltip();
@@ -553,7 +541,6 @@ async function render() {
     $("#ranking").innerHTML = "";
     $("#overview").replaceChildren($("#empty").content.cloneNode(true));
     if (allProducts.length) {
-      $("#subtitle").textContent = tr("No matching products", "Товары не найдены");
       $("#overview").textContent = tr("Try another name or SKU.", "Введите другое название или артикул.");
     }
     return;
@@ -751,6 +738,11 @@ function clearSearch() {
   searchInput.value = "";
   viewStorage.removeItem(searchKey);
 }
+$("#clearSearch").onclick = () => {
+  clearSearch();
+  searchInput.focus();
+  render();
+};
 searchInput.addEventListener("input", () => {
   if (searchInput.value) viewStorage.setItem(searchKey, searchInput.value);
   else viewStorage.removeItem(searchKey);
@@ -817,10 +809,6 @@ document.addEventListener("change", (event) => {
     updateRanking(visibleProducts);
     return;
   }
-  if (event.target.id !== "bargainMode") return;
-  bargainMode = event.target.value;
-  saveDashboardPreferences();
-  updateRanking(visibleProducts);
 });
 document.addEventListener("click", async (event) => {
   const remove = event.target.closest?.("[data-remove-product]");
@@ -859,6 +847,23 @@ document.addEventListener("click", async (event) => {
 });
 $("#settings").onclick = () => $("#settingsDialog").showModal();
 $("#closeSettings").onclick = () => $("#settingsDialog").close();
+async function updateCheckSchedule() {
+  const [{ lastFullCheckStartedAt }, alarm] = await Promise.all([
+    chrome.storage.local.get("lastFullCheckStartedAt"), chrome.alarms.get("price-check")
+  ]);
+  const [last, next] = $("#checkSchedule").children;
+  last.textContent = tr("Last check", "Последняя проверка") + ": " + (lastFullCheckStartedAt ? fmt(lastFullCheckStartedAt) : "—");
+  const minutes = Math.max(0, Math.ceil(((alarm?.scheduledTime ?? 0) - Date.now()) / 60000));
+  const hours = Math.floor(minutes / 60);
+  const remaining = (hours ? hours + tr(" h ", " ч ") : "") + minutes % 60 + tr(" min", " мин");
+  next.textContent = alarm ? tr("Next in ", "Следующая через ") + remaining : tr("Not scheduled", "Не запланирована");
+}
+void updateCheckSchedule();
+setInterval(updateCheckSchedule, 10000);
+document.addEventListener("languagechange", updateCheckSchedule);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.lastFullCheckStartedAt || changes.settings)) void updateCheckSchedule();
+});
 $("#refresh").onclick = async () => {
   $("#refresh").textContent = tr("Checking…", "Проверяем…");
   await chrome.runtime.sendMessage({ type: "REFRESH" });
@@ -925,7 +930,7 @@ function showPriceAlert(entry, products, pauseDays) {
   }
   return `<tr><td class="alert-product">${name}
     <div class="alert-signals">${(signals.length ? signals : [entry.reason]).map(label => `<span>${esc(label)}</span>`).join("")}</div></td>
-    <td><strong>${rubles(entry.price)}</strong></td><td>${entry.average > 0 ? rubles(entry.average) : "—"}</td>
+    <td><strong>${rubles(entry.price)}</strong></td><td>${entry.average > 0 ? rubles(Math.round(entry.average)) : "—"}</td>
     <td>${Object.hasOwn(products, entry.id) ? alertControl(products[entry.id], pauseDays) : "—"}</td></tr>`;
 }
 async function loadPriceAlerts(open = false) {

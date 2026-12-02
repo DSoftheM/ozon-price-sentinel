@@ -250,7 +250,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
 async function setAlarm(hours) {
   await chrome.alarms.clear("price-check");
-  chrome.alarms.create("price-check", {
+  await chrome.alarms.create("price-check", {
     periodInMinutes: Math.max(30, Number(hours) * 60),
   });
 }
@@ -405,6 +405,7 @@ let refreshesRunning = 0;
 async function refreshAll(manualCheck = false) {
   refreshesRunning++;
   try {
+    await chrome.storage.local.set({ lastFullCheckStartedAt: Date.now() });
     await navigator.locks.request("price-alert-summary", async () => {
       const { alertBatch = {} } = await chrome.storage.session.get("alertBatch");
       await chrome.storage.session.set({ alertBatch });

@@ -168,6 +168,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await track(message.product);
       respond({ ok: true });
     }
+    if (message.type === "SET_PURCHASED") {
+      if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("dashboard.html")) throw Error("Open the dashboard");
+      const { products = {} } = await chrome.storage.local.get("products");
+      if (!Object.hasOwn(products, message.id) || typeof message.purchased !== "boolean") throw Error("Invalid purchase status");
+      products[message.id].purchased = message.purchased;
+      await chrome.storage.local.set({ products });
+      respond({ ok: true });
+      return;
+    }
     if (message.type === "PRODUCT_ALERTS") {
       await navigator.locks.request("price-history-update", async () => {
         const { products, settings } = await getState();

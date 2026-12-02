@@ -1,7 +1,7 @@
 // Each independently editable value has a clock. An entry without a value is a
 // deletion and travels with future backups so an offline computer can catch up.
 export const stateKeys = ["products", "trash", "settings", "language", "dashboardPrefs", "recentProductIds"];
-export const isViewKey = key => /^sentinel\.(dashboard(Range|Zoom|Search)|readyOnly|pauseDays|panelHeight\.[\w-]+)$/.test(key);
+export const isViewKey = key => /^sentinel\.(dashboard(Range|Zoom|Search)|readyOnly|unpurchasedOnly|pauseDays|panelHeight\.[\w-]+)$/.test(key);
 const safe = key => typeof key === "string" && !["__proto__", "constructor", "prototype"].includes(key);
 const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 function flatten(state) {

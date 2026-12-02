@@ -428,6 +428,7 @@ function averagePriceCell(product) {
   return `<td tabindex="0" data-average-tip="${esc(comparison + sample)}"${percentAttribute} style="color:color-mix(in srgb, var(--muted), var(--average-green) ${green}%)">${rubles(Math.round(mean))}</td>`;
 }
 
+let unpurchasedOnly = viewStorage.getItem("sentinel.unpurchasedOnly") === "true";
 let readyOnly = viewStorage.getItem("sentinel.readyOnly") === "true";
 function ranking(products) {
   hideAverageTip();
@@ -438,7 +439,7 @@ function ranking(products) {
     ? tr("Mean of all checks.", "Среднее по всем замерам.")
     : tr("Each distinct price counts once.", "Каждая уникальная цена учитывается один раз.");
   const waitDays = product => daysRemaining(alertsReadyAt(product, displaySettings, now), now);
-  const ranked = products.filter(p => !readyOnly || waitDays(p) === 0).sort((a, b) => {
+  const ranked = products.filter(p => (!unpurchasedOnly || !p.purchased) && (!readyOnly || waitDays(p) === 0)).sort((a, b) => {
     const aPending = !(Number(a.price) > 0);
     const bPending = !(Number(b.price) > 0);
     if (aPending !== bPending) return aPending ? 1 : -1;
@@ -454,7 +455,7 @@ function ranking(products) {
   );
   const description = tr("Sorted by percentage closeness to each product’s recorded low; ties are ordered by fewest days of waiting left.", "Сортировка по близости к минимуму. При равенстве выше товар, которому осталось меньше дней до конца ожидания.");
   const scoreHeader = tr("Bargain score", "Близость к минимуму");
-  return `<section class="ranking"><div class="section-title"><div><h2>${tr("Best bargains now", "Выгодные предложения")}</h2><p>${description}</p></div><label class="mode-control"><input type="checkbox" id="readyOnly" ${readyOnly ? "checked" : ""}> ${tr("Warm-up complete only", "Только с завершённым периодом ожидания")}</label></div><div class="table-scroll"><table><thead><tr><th>${tr("Chart", "График")}</th><th>#</th><th>${tr("Product", "Товар")}</th><th>${tr("Current", "Цена сейчас")}</th><th tabindex="0" data-average-tip="${esc(tr(`${averageMethod} Gray up to a saving of ${displaySettings.averageStart}%. Fully green at ${displaySettings.averageFull}% and above.`, `${averageMethod} Серый цвет при снижении до ${displaySettings.averageStart}% включительно или цене выше средней. Чем больше снижение, тем зеленее цвет. Насыщенный зелёный от ${displaySettings.averageFull}%.`))}">${tr("Average price", "Средняя цена")}</th><th>${tr("Record low", "Минимум")}</th><th>${tr("Above low", "Выше минимума")}</th><th>${scoreHeader}</th><th>${tr("Warm-up", "Период ожидания")}</th><th>${tr("Alerts", "Уведомления")}</th></tr></thead><tbody>${ranked
+  return `<section class="ranking"><div class="section-title"><div><h2>${tr("Best bargains now", "Выгодные предложения")}</h2><p>${description}</p></div><label class="mode-control"><input type="checkbox" id="unpurchasedOnly" ${unpurchasedOnly ? "checked" : ""}> ${tr("Unpurchased only", "Только некупленные")}</label><label class="mode-control"><input type="checkbox" id="readyOnly" ${readyOnly ? "checked" : ""}> ${tr("Warm-up complete only", "Только с завершённым периодом ожидания")}</label></div><div class="table-scroll"><table><thead><tr><th>${tr("Chart", "График")}</th><th>#</th><th>${tr("Product", "Товар")}</th><th>${tr("Current", "Цена сейчас")}</th><th tabindex="0" data-average-tip="${esc(tr(`${averageMethod} Gray up to a saving of ${displaySettings.averageStart}%. Fully green at ${displaySettings.averageFull}% and above.`, `${averageMethod} Серый цвет при снижении до ${displaySettings.averageStart}% включительно или цене выше средней. Чем больше снижение, тем зеленее цвет. Насыщенный зелёный от ${displaySettings.averageFull}%.`))}">${tr("Average price", "Средняя цена")}</th><th>${tr("Record low", "Минимум")}</th><th>${tr("Above low", "Выше минимума")}</th><th>${scoreHeader}</th><th>${tr("Warm-up", "Период ожидания")}</th><th>${tr("Purchased", "Куплен")}</th><th>${tr("Alerts", "Уведомления")}</th></tr></thead><tbody>${ranked
     .map((p, i) => {
       const pending = !(Number(p.price) > 0);
       const d = deal(p);
@@ -475,9 +476,9 @@ function ranking(products) {
       const label = tr(`Open on ${site}`, `Открыть на ${site}`);
       const external = url?.protocol === "https:" && ["aliexpress.ru", "www.ozon.ru", "ozon.ru"].includes(url.hostname)
         ? `<a class="shop-link" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" aria-label="${label}" data-tip="${label}">↗</a>` : "<span></span>";
-      return `<tr><td><input class="ranking-series" type="checkbox" value="${esc(p.id)}" aria-label="${tr("Show on chart", "Показать на графике")} — ${esc(fullName(p))}" ${selectedIds.has(p.id) ? "checked" : ""}></td><td>${i + 1}</td><td><div class="ranking-product"><a class="table-product" href="#product-${p.id}">${nameLabel(productName(p), fullName(p))}</a> ${external} ${refreshPriceButton(p, true)} <button class="refresh-one" data-remove-product="${esc(p.id)}" data-tip="${tr("Stop tracking", "Перестать отслеживать")}" aria-label="${tr("Stop tracking", "Перестать отслеживать")} — ${esc(fullName(p))}">×</button></div></td><td><b>${pending ? tr("Checking…", "Проверяем…") : rubles(p.price)}</b></td>${averagePriceCell(p)}<td>${pending ? "—" : rubles(d.low)}</td><td class="above-low"${pending ? "" : ` style="color:hsl(${hue} 68% 46%)"`}>${pending ? tr("Awaiting price", "Ожидаем цену") : d.gap ? `+${rubles(d.gap)}` : tr("At record low", "Минимальная цена")}</td><td>${pending ? `<span class="tag">${tr("Pending", "В очереди")}</span>` : `<span class="tag good"${scoreStyle}>${score}</span>`}</td><td><span class="tag ${complete ? "good" : ""}">${status}</span></td><td>${alertControl(p)}</td></tr>`;
+      return `<tr><td><input class="ranking-series" type="checkbox" value="${esc(p.id)}" aria-label="${tr("Show on chart", "Показать на графике")} — ${esc(fullName(p))}" ${selectedIds.has(p.id) ? "checked" : ""}></td><td>${i + 1}</td><td><div class="ranking-product"><a class="table-product" href="#product-${p.id}">${nameLabel(productName(p), fullName(p))}</a> ${external} ${refreshPriceButton(p, true)} <button class="refresh-one" data-remove-product="${esc(p.id)}" data-tip="${tr("Stop tracking", "Перестать отслеживать")}" aria-label="${tr("Stop tracking", "Перестать отслеживать")} — ${esc(fullName(p))}">×</button></div></td><td><b>${pending ? tr("Checking…", "Проверяем…") : rubles(p.price)}</b></td>${averagePriceCell(p)}<td>${pending ? "—" : rubles(d.low)}</td><td class="above-low"${pending ? "" : ` style="color:hsl(${hue} 68% 46%)"`}>${pending ? tr("Awaiting price", "Ожидаем цену") : d.gap ? `+${rubles(d.gap)}` : tr("At record low", "Минимальная цена")}</td><td>${pending ? `<span class="tag">${tr("Pending", "В очереди")}</span>` : `<span class="tag good"${scoreStyle}>${score}</span>`}</td><td><span class="tag ${complete ? "good" : ""}">${status}</span></td><td><input type="checkbox" data-purchased="${esc(p.id)}" aria-label="${tr("Purchased", "Куплен")} — ${esc(fullName(p))}" ${p.purchased ? "checked" : ""}></td><td>${alertControl(p)}</td></tr>`;
     })
-    .join("") || `<tr><td colspan="10">${tr("No products have completed the warm-up period.", "У этих товаров ещё не закончился период ожидания.")}</td></tr>`}</tbody></table></div></section>`;
+    .join("") || `<tr><td colspan="11">${tr("No products match the selected filters.", "Нет товаров, подходящих под выбранные фильтры.")}</td></tr>`}</tbody></table></div></section>`;
 }
 let rankingTimer;
 function updateRanking(products) {
@@ -802,7 +803,25 @@ document.addEventListener("change", (event) => {
   saveDashboardPreferences();
   refreshOverview();
 });
-document.addEventListener("change", (event) => {
+document.addEventListener("change", async (event) => {
+  const input = event.target;
+  if (input.matches("[data-purchased]")) {
+    input.disabled = true;
+    try {
+      const result = await chrome.runtime.sendMessage({ type: "SET_PURCHASED", id: input.dataset.purchased, purchased: input.checked });
+      if (!result?.ok) throw Error();
+    } catch {
+      input.checked = !input.checked;
+      alert(tr("Could not save purchase status.", "Не удалось сохранить отметку о покупке."));
+    } finally { input.disabled = false; }
+    return;
+  }
+  if (input.id === "unpurchasedOnly") {
+    unpurchasedOnly = input.checked;
+    viewStorage.setItem("sentinel.unpurchasedOnly", String(unpurchasedOnly));
+    updateRanking(visibleProducts);
+    return;
+  }
   if (event.target.id === "readyOnly") {
     readyOnly = event.target.checked;
     viewStorage.setItem("sentinel.readyOnly", String(readyOnly));

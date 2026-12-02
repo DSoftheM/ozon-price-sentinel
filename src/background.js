@@ -146,6 +146,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         }).catch(() => closeBackgroundCheck(sender.tab.id));
         return;
       }
+      if (requested?.url?.startsWith("https://aliexpress.ru/") && requested.id !== message.product.variantId) {
+        await closeBackgroundCheck(sender.tab.id);
+        return;
+      }
       const observation = applyBackgroundVariant(message.product, requested);
       if (requested) await closeBackgroundCheck(sender.tab.id);
       await record(observation, manualCheck === true || message.manualCheck === true);
@@ -415,12 +419,14 @@ async function checkProducts(manualCheck = false) {
   const { products, settings } = await getState();
   for (const product of Object.values(products)) {
     try {
+      const ali = product.url?.startsWith("https://aliexpress.ru/item/");
       const tabs = await chrome.tabs.query({
-        url: `https://www.ozon.ru/product/*${product.id}*`,
+        url: ali ? new URL(product.url).origin + new URL(product.url).pathname + "*" : `https://www.ozon.ru/product/*${product.id}*`,
       });
-      if (tabs[0]) {
+      const tab = ali ? tabs.find(t => new URL(t.url).searchParams.get("sku_id") === new URL(product.url).searchParams.get("sku_id")) : tabs[0];
+      if (tab) {
         await chrome.tabs.sendMessage(
-          tabs[0].id,
+          tab.id,
           product.variantId
             ? { type: "EXTRACT_VARIANT", product, manualCheck }
             : { type: "EXTRACT", manualCheck },

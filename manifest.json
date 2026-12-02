@@ -1,14 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Ozon Price Sentinel",
-  "version": "1.0.2",
-  "description": "Track Ozon prices, price history, and target alerts.",
+  "version": "1.1.0",
+  "description": "Track Ozon and AliExpress.ru prices, price history, and target alerts.",
   "permissions": ["storage", "alarms", "notifications", "tabs", "identity", "unlimitedStorage"],
-  "host_permissions": ["https://www.ozon.ru/*", "https://www.googleapis.com/*"],
+  "host_permissions": ["https://www.ozon.ru/*", "https://aliexpress.ru/*", "https://www.googleapis.com/*"],
   "action": { "default_title": "Open Ozon Price Sentinel dashboard" },
   "options_page": "options.html",
   "background": { "service_worker": "src/background.js", "type": "module" },
   "content_scripts": [
+    {
+      "matches": ["https://aliexpress.ru/item/*"],
+      "js": ["src/aliexpress.js"],
+      "css": ["src/content.css"],
+      "run_at": "document_end"
+    },
     {
       "matches": ["https://www.ozon.ru/product/*"],
       "js": ["src/content.js"],

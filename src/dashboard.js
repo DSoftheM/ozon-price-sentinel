@@ -355,7 +355,7 @@ function deal(product) {
 function productName(product) {
   // Variant cards already sit under the shared product heading. Keeping the
   // option itself as the name makes legends and rankings readable.
-  return product.variantLabel || product.title;
+  return product.url?.startsWith("https://aliexpress.ru/") ? fullName(product) : product.variantLabel || product.title;
 }
 function refreshPriceButton(product, compact = false) {
   const label = tr("Refresh price", "Обновить цену");
@@ -594,12 +594,13 @@ function showChartTooltip({ chart, tooltip: model }) {
     : tr("Warm-up until ", "Период ожидания до ") + fmt(point.dataset.readyAt);
   tooltip.replaceChildren(title, details, status);
   const url = URL.parse(point.dataset.productUrl);
-  if (url?.protocol === "https:" && (url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"))) {
+  if (url?.protocol === "https:" && (url.hostname === "aliexpress.ru" || url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"))) {
     const link = document.createElement("a");
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.textContent = tr("Open on Ozon ↗", "Открыть на Ozon ↗");
+    const site = url.hostname === "aliexpress.ru" ? "AliExpress" : "Ozon";
+    link.textContent = tr(`Open on ${site} ↗`, `Открыть на ${site} ↗`);
     tooltip.append(link);
   }
   const actions = document.createElement("div");
@@ -910,7 +911,7 @@ function alertControl(product, days = displaySettings.pauseDays) {
 function showPriceAlert(entry, products, pauseDays) {
   if (typeof entry === "string") return `<tr><td colspan="4">${esc(entry)}</td></tr>`;
   const url = URL.parse(entry.url);
-  const safeLink = url?.protocol === "https:" && (url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"));
+  const safeLink = url?.protocol === "https:" && (url.hostname === "aliexpress.ru" || url.hostname === "ozon.ru" || url.hostname.endsWith(".ozon.ru"));
   const name = safeLink
     ? `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(entry.title)} ↗</a>`
     : esc(entry.title);

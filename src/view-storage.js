@@ -17,7 +17,7 @@ function mirror(key,value) {
 }
 function write(key,value) {
   mirror(key,value);
-  void navigator.locks.request("sentinel-state",()=>chrome.storage.local.set({[key]:value}));
+  return navigator.locks.request("sentinel-state",()=>chrome.storage.local.set({[key]:value}));
 }
 export const viewStorage = {getItem:key=>localStorage.getItem(key), setItem:write, removeItem:key=>write(key,null)};
 chrome.storage.onChanged.addListener((changes,area)=>{

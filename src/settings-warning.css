@@ -1,0 +1,16 @@
+[data-settings-warning] { position: relative; }
+[data-settings-warning]::after {
+  content: "!" / "";
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 15px;
+  padding-top: 2px;
+  box-sizing: border-box;
+  background: #ffbd52;
+  color: #322000;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  font: bold 11px/1 system-ui;
+}
+#settings[data-settings-warning]::after { position: absolute; right: -3px; top: -3px; }
+.settings-tabs [data-settings-warning]::after { margin-inline-start: 6px; vertical-align: middle; }

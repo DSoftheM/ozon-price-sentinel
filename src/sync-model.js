@@ -1,7 +1,7 @@
 // Each independently editable value has a clock. An entry without a value is a
 // deletion and travels with future backups so an offline computer can catch up.
-export const stateKeys = ["products", "trash", "settings", "language", "dashboardPrefs", "recentProductIds"];
-export const isViewKey = key => /^sentinel\.(dashboard(Range|Zoom|Search)|readyOnly|unpurchasedOnly|pauseDays|panelHeight\.[\w-]+)$/.test(key);
+export const stateKeys = ["products", "trash", "settings", "language", "dashboardPrefs", "pinnedProductIds"];
+export const isViewKey = key => /^sentinel\.(dashboard(Range|Zoom|Search)|readyOnly|alertFilter|pauseDays|panelHeight\.[\w-]+)$/.test(key);
 const safe = key => typeof key === "string" && !["__proto__", "constructor", "prototype"].includes(key);
 const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 function flatten(state) {
@@ -10,7 +10,7 @@ function flatten(state) {
   for (const key of ["settings", "dashboardPrefs"]) {
     for (const [name,value] of Object.entries(state[key] || {})) add([key,name],value);
   }
-  for (const key of ["language","recentProductIds", ...Object.keys(state).filter(isViewKey)]) {
+  for (const key of ["language","pinnedProductIds", ...Object.keys(state).filter(isViewKey)]) {
     if (state[key] !== undefined && state[key] !== null) add([key],state[key]);
   }
   function product(id, item, location) {
@@ -47,14 +47,14 @@ export function merge(into, rows) {
   }
 }
 export function materialize(rows) {
-  const state = {products:{},trash:{},settings:{},dashboardPrefs:{},recentProductIds:[]};
+  const state = {products:{},trash:{},settings:{},dashboardPrefs:{},pinnedProductIds:[]};
   const items = new Map(), locations = new Map();
   for (const [key,cell] of Object.entries(rows)) {
     if (cell.length < 3) continue;
     const [kind,id,name] = JSON.parse(key), value = cell[2];
     if ([kind,id,name].some(part => part !== undefined && !safe(part))) throw Error("Invalid field");
     if (kind === "settings" || kind === "dashboardPrefs") state[kind][id] = value;
-    else if (kind === "language" || kind === "recentProductIds" || isViewKey(kind)) state[kind] = value;
+    else if (kind === "language" || kind === "pinnedProductIds" || isViewKey(kind)) state[kind] = value;
     else if (kind === "location") locations.set(id,value);
     else if (kind === "field" || kind === "point") {
       if (!items.has(id)) items.set(id,{history:[]});

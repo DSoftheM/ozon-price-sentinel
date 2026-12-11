@@ -27,3 +27,10 @@
   html[data-theme="dark"] option:is(:hover, :focus-visible) { background: #32435c; }
   html[data-theme="dark"] option:checked { color: #bbd4ff; background: #30486c; }
 }
+@supports (appearance:base-select) {
+ select::picker-icon {content:""; width:.45em; height:.45em; border:solid currentColor; border-width:0 1.6px 1.6px 0; transform:rotate(45deg); align-self:center; margin-top:-.22em}
+ select selectedcontent small {display:none}
+ :is(#axisMode,#averageMode) option {display:grid;grid-template-columns:1fr auto;max-width:29em}
+ :is(#axisMode,#averageMode) option::checkmark {grid-area:1 / 2}
+ :is(#axisMode,#averageMode) option small {grid-column:1/-1;white-space:normal;font-size:.86em;opacity:.8}
+}

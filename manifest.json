@@ -1,23 +1,37 @@
 {
   "manifest_version": 3,
   "name": "Ozon Price Sentinel",
-  "version": "1.1.2",
-  "description": "Track Ozon and AliExpress.ru prices, price history, and target alerts.",
-  "permissions": ["storage", "alarms", "notifications", "tabs", "identity", "unlimitedStorage"],
-  "host_permissions": ["https://www.ozon.ru/*", "https://aliexpress.ru/*", "https://www.googleapis.com/*"],
+  "version": "1.3.32",
+  "description": "Track Ozon, Wildberries and AliExpress.ru prices, price history, and target alerts.",
+  "permissions": ["nativeMessaging", "storage", "alarms", "notifications", "tabs", "identity", "unlimitedStorage"],
+  "optional_host_permissions": ["https://ozon.ru/*"],
+  "optional_permissions": ["cookies"],
+  "host_permissions": ["https://api.github.com/*", "https://www.ozon.ru/*", "https://aliexpress.ru/*", "https://www.wildberries.ru/*", "https://wildberries.ru/*", "https://www.googleapis.com/*"],
   "action": { "default_title": "Open Ozon Price Sentinel dashboard" },
   "options_page": "options.html",
   "background": { "service_worker": "src/background.js", "type": "module" },
   "content_scripts": [
     {
+      "matches": ["https://www.ozon.ru/*", "https://aliexpress.ru/*", "https://www.wildberries.ru/*", "https://wildberries.ru/*"],
+      "js": ["src/search-tracking.js"],
+      "css": ["src/search-tracking.css"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["https://www.wildberries.ru/*", "https://wildberries.ru/*"],
+      "js": ["src/untrack-button.js", "src/wildberries.js", "src/marketplace-content.js"],
+      "css": ["src/content.css"],
+      "run_at": "document_end"
+    },
+    {
       "matches": ["https://aliexpress.ru/item/*"],
-      "js": ["src/aliexpress.js"],
+      "js": ["src/untrack-button.js", "src/aliexpress.js", "src/marketplace-content.js"],
       "css": ["src/content.css"],
       "run_at": "document_end"
     },
     {
       "matches": ["https://www.ozon.ru/product/*"],
-      "js": ["src/content.js"],
+      "js": ["src/untrack-button.js", "src/ozon-reader.js", "src/content.js"],
       "css": ["src/content.css"],
       "run_at": "document_end"
     },

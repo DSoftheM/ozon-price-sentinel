@@ -65,7 +65,7 @@ export function productFamilies(series, compare) {
   for (const members of byId.values()) {
     const first = members[0].product;
     if (members.length > 1 || (first.groupId && String(first.groupId) !== String(first.id))) {
-      families.push({name:first.groupTitle || first.title, members});
+      families.push({key:"group-" + (first.groupId || first.id), name:first.groupTitle || first.title, members});
       continue;
     }
     const name = baseName(first.title);
@@ -75,7 +75,7 @@ export function productFamilies(series, compare) {
     }
     inferred.push({item:members[0], name, signature:profile(name)});
   }
-  if (paperTowels.length) families.push({name:"Бумажные полотенца", members:paperTowels});
+  if (paperTowels.length) families.push({key:"paper-towels", name:"Бумажные полотенца", members:paperTowels});
   // Prefer specific names as anchors. Require a match to every member to avoid
   // a generic listing bridging two unrelated groups.
   inferred.sort((a,b) => b.signature.words.length - a.signature.words.length || compare(a.name,b.name));
@@ -86,7 +86,8 @@ export function productFamilies(series, compare) {
     else clusters.push([candidate]);
   }
   for (const group of clusters) {
-    families.push({name:sharedName(group.map(c => c.name)), members:group.map(c => c.item)});
+    const name = sharedName(group.map(c => c.name));
+    families.push({key:"inferred-" + name.toLowerCase(), name, members:group.map(c => c.item)});
   }
   const label = item => item.product.variantLabel || item.product.title || "";
   const heading = f => f.members.length === 1 ? label(f.members[0]) : f.name;

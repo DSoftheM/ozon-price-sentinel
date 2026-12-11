@@ -1,14 +1,20 @@
-export const DEFAULTS = { pauseDays: 30, axisMode: "minimum", axisMinimum: 30, backgroundTabLimit: 2, trashMonths: 6, averageMode: "unique", averageStart: 3, averageFull: 20, nameLimit: 50, nearMinPercent: 5, checkHours: 3, sound: true, alertTarget: false, alertNearMin: true, alertDelayMonths: 1, historyDays: 730, backgroundChecks: true, theme: "system" };
+export const DEFAULTS = { horizontalLegend: false, pauseDays: 30, axisMode: "minimum", axisMinimum: 30, backgroundTabLimit: 2, trashMonths: 6, averageMode: "unique", averageStart: 3, averageFull: 20, nameLimit: 50, nearMinPercent: 5, checkHours: 3, sound: true, alertTarget: false, alertNearMin: true, alertDelayDays: 30, historyDays: 730, backgroundChecks: true, singleUseHelper: false, theme: "system" };
 
+export function normalizeSettings({alertDelayMonths, ...values} = {}) {
+  if (values.alertDelayDays == null && alertDelayMonths != null)
+    values.alertDelayDays = Math.round(Number(alertDelayMonths) * 30);
+  return { ...DEFAULTS, ...values };
+}
+export function historyCutoff(settings, now) {
+  return settings.historyDays === 0 ? -Infinity : now - settings.historyDays * 86400000;
+}
 export async function getState() {
   const { products = {}, settings = DEFAULTS } = await chrome.storage.local.get(["products", "settings"]);
-  return { products, settings: { ...DEFAULTS, ...settings } };
+  return { products, settings: normalizeSettings(settings) };
 }
 export async function saveState(state) { await chrome.storage.local.set(state); }
 export function alertsReadyAt(product, settings, now = Date.now()) {
-  const date = new Date(product.createdAt || now);
-  date.setMonth(date.getMonth() + Number(settings.alertDelayMonths || 0));
-  return date.getTime();
+  return new Date(product.createdAt ?? now).getTime() + settings.alertDelayDays * 86400000;
 }
 export const idFor = url => new URL(url).pathname.match(/product\/[^/]+-(\d+)/)?.[1] || btoa(url).replaceAll("=", "");
 export const rubles = n => new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n);
@@ -41,7 +47,7 @@ export function shortName(value, limit) {
 }
 
 export function averagePrice(product, mode) {
-  const observations = (product.history || []).map(check => Number(check.price))
+  const observations = (product.history || []).filter(check => !check.carriedPrice).map(check => Number(check.price))
     .filter(price => Number.isFinite(price) && price > 0);
   const prices = mode === "checks" ? observations : [...new Set(observations)];
   const count = prices.length;

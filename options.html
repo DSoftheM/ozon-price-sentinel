@@ -5,45 +5,39 @@
     <link rel="stylesheet" href="src/options.css" />
     <link rel="stylesheet" href="src/language.css" />
     <link rel="stylesheet" href="src/select.css" />
-  <link rel="stylesheet" href="src/instant-tip.css"></head>
+  <link rel="stylesheet" href="src/settings-warning.css"><link rel="stylesheet" href="src/instant-tip.css"></head>
   <body>
     <main>
       <div class="mark">◈</div>
       <header class="options-heading"><h1>Price Sentinel settings</h1><span id="saveStatus" role="status"></span></header>
-      <nav class="settings-tabs" role="tablist" aria-label="Settings">
-        <button type="button" id="tab-general" role="tab" aria-controls="general" aria-selected="true" tabindex="0">General</button>
-        <button type="button" id="tab-trash" role="tab" aria-controls="trash" aria-selected="false" tabindex="-1">Deleted products</button>
+      <div class="settings-layout">
+      <nav class="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Settings">
+        <button type="button" id="tab-general" role="tab" aria-controls="general" aria-selected="true" tabindex="0">Interface</button>
+        <button type="button" id="tab-checks" role="tab" aria-controls="checks" aria-selected="false" tabindex="-1">Price checks</button>
+        <button type="button" id="tab-profile" role="tab" aria-controls="profile" aria-selected="false" tabindex="-1">Browser profile</button>
+        <button type="button" id="tab-alerts" role="tab" aria-controls="alerts" aria-selected="false" tabindex="-1">Notifications</button>
+        <button type="button" id="tab-prices" role="tab" aria-controls="prices" aria-selected="false" tabindex="-1">Prices & chart</button>
+        <button type="button" id="tab-backup" role="tab" aria-controls="backup" aria-selected="false" tabindex="-1">Backups</button>
+        <button type="button" id="tab-drive" role="tab" aria-controls="drive" aria-selected="false" tabindex="-1">Google Drive</button>
         <button type="button" id="tab-compression" role="tab" aria-controls="compression" aria-selected="false" tabindex="-1">Data compression</button>
-        <button type="button" role="tab" id="tab-drive" aria-controls="drive" aria-selected="false" tabindex="-1">Google Drive</button>
+        <button type="button" id="tab-trash" role="tab" aria-controls="trash" aria-selected="false" tabindex="-1">Deleted products</button>
+        <button type="button" id="tab-updates" role="tab" aria-controls="updates" aria-selected="false" tabindex="-1">Updates</button>
       </nav>
+      <div id="updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
+        <h2>Updates</h2>
+        <p id="releaseVersion"></p><p id="releaseStatus" role="status"></p>
+        <div class="backup-actions"><button type="button" id="checkRelease">Check for updates</button>
+          <a id="getRelease" target="_blank" rel="noopener noreferrer">GitHub Releases</a></div>
+        <p id="manualUpdateHelp"></p>
+        <section><label class="switch">Install updates automatically<input id="autoInstallUpdates" type="checkbox"><i></i></label>
+          <small id="updaterHelp"></small><code id="updaterId"></code></section>
+      </div>
       <div id="general" role="tabpanel" aria-labelledby="tab-general">
+        <h2>Interface</h2>
         <div id="language" role="radiogroup" aria-label="Language / Язык">
           <label data-tip="English"><input type="radio" name="language" value="en" aria-label="English"><span>EN</span></label>
           <label data-tip="Русский"><input type="radio" name="language" value="ru" aria-label="Русский"><span>РУ</span></label>
         </div>
-      <p>Choose when and how you want to be notified.</p>
-      <section>
-        <label>Average price calculation
-          <select id="averageMode">
-            <option value="unique">Each distinct price once</option>
-            <option value="checks">Every price check</option>
-          </select>
-        </label>
-        <label>Average price: start turning green (%) <input id="averageStart" type="number" required min="0" max="99" /></label>
-        <label>Average price: full green (%) <input id="averageFull" type="number" required min="1" max="100" /></label>
-      </section>
-      <section>
-        <label>Vertical chart scale
-          <select id="axisMode">
-            <option value="auto">Fit to prices</option>
-            <option value="minimum">Minimum upper bound</option>
-          </select>
-        </label>
-        <label>Minimum upper bound (%) <input id="axisMinimum" type="number" required min="0.01" step="any"></label>
-      </section>
-      <section>
-        <label>Product name length <input id="nameLimit" type="number" min="1" max="200" step="1" /></label>
-      </section>
       <section>
         <label
           >Appearance
@@ -55,39 +49,18 @@
         >
       </section>
       <section>
-        <label
-          >Near-minimum threshold <output id="thresholdOut"></output
-          ><input
-            id="threshold"
-            type="range"
-            min="1"
-            max="30"
-            step="1" /></label
-        ><small
-          >Alert when a price is this percentage above its all-time recorded
-          low.</small
-        >
+        <label>Product name length <input id="nameLimit" type="number" min="1" max="200" step="1" /></label>
       </section>
+      </div>
+      <div id="checks" role="tabpanel" aria-labelledby="tab-checks" hidden>
+        <h2>Price checks</h2>
       <section>
-        <label
-          >Alert warm-up period
-          <input
-            id="alertDelayMonths"
-            type="number"
-            min="0"
-            max="12"
-            step="1"
-          />
-          month(s)</label
+        <label class="switch"
+          >Check in background
+          <input id="backgroundChecks" type="checkbox" /><i></i></label
         ><small
-          >Prices are tracked immediately, but alerts wait for this many
-          calendar months after you start tracking. Default: 1 month. Set 0 for
-          alerts straight away.</small
-        >
-      </section>
-      <section>
-        <label>Default alert pause (days) <output for="pauseDays" id="pauseDaysOut"></output><input id="pauseDays" type="range" min="1" max="365" step="1"></label>
-      </section>
+          >Run scheduled checks in the selected browser profile.</small
+        ></section>
       <section>
         <label
           >Automatic check interval
@@ -112,29 +85,37 @@
       <section>
         <label>Simultaneous background tabs <output id="backgroundTabCount" for="backgroundTabLimit"></output><input id="backgroundTabLimit" type="range" min="1" max="10" step="1" /></label>
       </section>
-      <section>
-        <label
-          >Keep detailed checks for
-          <select id="historyDays">
-            <option value="30">30 days</option>
-            <option value="90">90 days</option>
-            <option value="365">1 year</option>
-            <option value="730">2 years</option>
-          </select></label
-        ><small
-          >Every observation, even when the price did not change, is shown in
-          the dashboard.</small
-        >
+      </div>
+      <div id="profile" role="tabpanel" aria-labelledby="tab-profile" hidden>
+        <h2>Browser profile</h2>
+      <section id="helperSettings">
+        <label class="switch"><span id="helperLabel"></span><input type="checkbox" id="headlessEnabled"><i></i></label>
+        <label class="switch"><span id="silentLabel"></span><input type="checkbox" id="silentMode" disabled><i></i></label>
+        <label class="switch">Check a single product in the current Chrome profile
+          <input id="singleUseHelper" type="checkbox" disabled><i></i></label>
+        <small>By default, a single check opens a background tab in this Chrome profile and closes it automatically.</small>
+        <small id="helperHint"></small>
+        <button type="button" id="profileLogin" disabled></button>
+        <small id="helperStatus" role="status"></small>
+        <div id="profileStatus"></div>
+        <button type="button" class="secondary" id="checkLogin" disabled></button>
+        <fieldset id="sessionTransfer" disabled>
+          <legend></legend>
+          <small id="transferBusy" hidden></small><small id="transferNote"></small>
+          <div>
+            <label><input type="checkbox" value="www.ozon.ru" checked> <span class="profile-store" data-market="Ozon">Ozon</span></label>
+            <label><input type="checkbox" value="www.wildberries.ru" checked> <span class="profile-store" data-market="Wildberries">Wildberries</span></label>
+            <label><input type="checkbox" value="aliexpress.ru" checked> <span class="profile-store" data-market="AliExpress">AliExpress</span></label>
+          </div>
+          <button type="button" id="transferButton"></button>
+          <small role="status" id="transferResult"></small>
+        </fieldset>
       </section>
+      </div>
+      <div id="alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
+        <h2>Notifications</h2>
       <section>
         <label class="switch"
-          >Check in background
-          <input id="backgroundChecks" type="checkbox" /><i></i></label
-        ><small
-          >Opens an inactive Ozon tab, reads its rendered price, and closes it.
-          It uses your current Ozon session and does not show or switch
-          tabs.</small
-        ><label class="switch"
           >Alert when target price is reached
           <input id="alertTarget" type="checkbox" /><i></i></label
         ><label class="switch"
@@ -143,6 +124,72 @@
         ><label class="switch"
           >Play sound for alerts <input id="sound" type="checkbox" /><i></i
         ></label>
+      </section>
+      <section>
+        <label
+          >Near-minimum threshold <output id="thresholdOut"></output
+          ><input
+            id="threshold"
+            type="range"
+            min="1"
+            max="30"
+            step="1" /></label
+        ><small
+          >Alert when a price is this percentage above its all-time recorded
+          low.</small
+        >
+      </section>
+      <section>
+        <label>Alert warm-up (days)
+          <input id="alertDelayDays" type="number" min="0" step="1" required />
+        </label>
+        <small>Tracking starts immediately. Set 0 to receive alerts right away.</small>
+      </section>
+      <section>
+        <label>Default alert pause (days) <output for="pauseDays" id="pauseDaysOut"></output><input id="pauseDays" type="range" min="1" max="365" step="1"></label>
+      </section>
+      <button id="test" class="secondary">Test notification</button
+      >
+      </div>
+      <div id="prices" role="tabpanel" aria-labelledby="tab-prices" hidden>
+        <h2>Prices & chart</h2>
+      <section>
+        <label>Scroll the chart legend horizontally <input id="horizontalLegend" type="checkbox"></label>
+        <label>Vertical chart scale
+          <select id="axisMode"><button type="button"><selectedcontent></selectedcontent></button>
+            <option value="auto"><span>Fit to prices</span><small>The axis follows the largest price deviation.</small></option>
+            <option value="minimum"><span>Minimum upper bound</span><small>Keeps at least the chosen percentage in view.</small></option>
+          </select>
+        </label>
+        <label data-tip="At 30%, the axis reaches at least +30%. A product at +40% extends the scale.">Minimum upper bound (%) <input id="axisMinimum" type="number" required min="0.01" step="any"></label>
+      </section>
+      <section>
+        <label>Average price calculation
+          <select id="averageMode"><button type="button"><selectedcontent></selectedcontent></button>
+            <option value="unique"><span>Each distinct price once</span><small>Repeated prices count once.</small></option>
+            <option value="checks"><span>Every price check</span><small>Repeated prices count on every check.</small></option>
+          </select>
+        </label>
+        <label>Average price: start turning green (%) <input id="averageStart" type="number" required min="0" max="99" /></label>
+        <label>Average price: full green (%) <input id="averageFull" type="number" required min="1" max="100" /></label>
+      </section>
+      </div>
+      <div id="backup" role="tabpanel" aria-labelledby="tab-backup" hidden>
+        <h2>Backups</h2>
+      <section>
+        <label
+          >Keep detailed checks for
+          <select id="historyDays">
+            <option value="30">30 days</option>
+            <option value="90">90 days</option>
+            <option value="365">1 year</option>
+            <option value="730">2 years</option>
+            <option value="0">Keep forever</option>
+          </select></label
+        ><small
+          >Every observation, even when the price did not change, is shown in
+          the dashboard.</small
+        >
       </section>
       <section>
         <label>Backup your watchlist</label>
@@ -154,7 +201,7 @@
           <button id="settingsExport" class="secondary">Export settings only</button>
           <button id="backupExport" class="secondary">Export backup</button
           ><label class="import-button"
-            >Import backup or Ozon export
+            >Import
             <input id="backupImport" type="file" accept="application/json"
           /></label>
         </div>
@@ -163,14 +210,25 @@
         <button id="resetData" class="secondary">Reset tracking data</button>
         <small>Deletes your watchlist, price history and targets. Keeps your settings.</small>
       </section>
-      <button id="test" class="secondary">Test notification</button
-      >
       </div>
-      <div id="trash" role="tabpanel" aria-labelledby="tab-trash" hidden>
-        <label>Keep deleted products (months)<input id="trashMonths" type="number" min="1" max="120" step="1" required></label>
-        <div id="trashList"></div>
+      <div id="drive" role="tabpanel" aria-labelledby="tab-drive" hidden>
+        <h2>Google Drive</h2>
+        <p id="driveInfo"></p>
+        <ol id="driveSetup">
+          <li><a id="driveApiLink" href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer"></a><span id="driveProjectHint"></span></li>
+          <li id="driveConsentHint"></li>
+          <li><a id="driveCreateLink" href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer"></a><span id="driveTypeHint"></span></li>
+          <li><span id="driveRedirectHint"></span><br><code id="driveRedirect"></code></li>
+          <li id="driveIdHint"></li>
+        </ol>
+        <div id="connectedClient" hidden><span>OAuth Client ID</span> <code></code> <button id="copyClient" type="button" class="secondary"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/></svg></button></div>
+        <label id="clientEntry">OAuth Client ID <input id="driveClient" type="text" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+        <p><button id="driveConnect"></button> <button id="driveNow" class="secondary"></button> <button id="driveDisconnect" class="secondary"></button></p>
+        <p id="driveStatus" role="status"></p>
+        <button id="driveVersions" class="secondary"></button><div id="driveFiles"></div>
       </div>
       <div id="compression" role="tabpanel" aria-labelledby="tab-compression" hidden>
+        <h2>Data compression</h2>
           <small>Keep the first and last checks of each consecutive run with the same price and availability. Averages based on every check can change.</small>
           <div id="compressionStats"></div>
           <button id="prepareCompression" type="button" disabled>Compress history</button>
@@ -182,19 +240,11 @@
           </div>
           <small id="compressionStatus" role="status"></small>
       </div>
-      <div id="drive" role="tabpanel" aria-labelledby="tab-drive" hidden>
-        <p id="driveInfo"></p>
-        <ol id="driveSetup">
-          <li><a id="driveApiLink" href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer"></a><span id="driveProjectHint"></span></li>
-          <li id="driveConsentHint"></li>
-          <li><a id="driveCreateLink" href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer"></a><span id="driveTypeHint"></span></li>
-          <li><span id="driveRedirectHint"></span><br><code id="driveRedirect"></code></li>
-          <li id="driveIdHint"></li>
-        </ol>
-        <label>OAuth Client ID <input id="driveClient" type="text" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
-        <p><button id="driveConnect"></button> <button id="driveNow" class="secondary"></button> <button id="driveDisconnect" class="secondary"></button></p>
-        <p id="driveStatus" role="status"></p>
-        <button id="driveVersions" class="secondary"></button><div id="driveFiles"></div>
+      <div id="trash" role="tabpanel" aria-labelledby="tab-trash" hidden>
+        <h2>Deleted products</h2>
+        <label>Keep deleted products (months)<input id="trashMonths" type="number" min="1" max="120" step="1" required></label>
+        <div id="trashList"></div>
+      </div>
       </div>
       <span id="saved" role="status"></span>
     </main>

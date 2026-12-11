@@ -4,6 +4,7 @@ await viewReady;
 // dragged by the user. Content updates and window resizes do not set it.
 const panels = [
   ["ranking-section", "#ranking .ranking"],
+  ["chart-horizontal", "#overview .overview:has(.legend-scroll) .comparison-chart"],
   ["chart", "#overview .comparison-chart"],
   ["bargains", "#ranking .table-scroll"],
   ["ready", '#alert-readiness [data-group="ready"] .table-scroll'],

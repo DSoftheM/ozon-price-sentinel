@@ -4,21 +4,18 @@
     <meta charset="utf-8" />
     <title>Ozon Price Sentinel — Dashboard</title>
     <link rel="stylesheet" href="src/dashboard.css" />
-    <link rel="stylesheet" href="src/language.css" />
     <link rel="stylesheet" href="src/select.css" />
-  <link rel="stylesheet" href="src/instant-tip.css"></head>
+  <link rel="stylesheet" href="src/settings-warning.css"><link rel="stylesheet" href="src/instant-tip.css"></head>
   <body>
     <header>
       <a class="brand" href="#"
         >◈ <span>Price Sentinel<small>Ozon dashboard</small></span></a
       >
       <div class="actions">
-        <div id="language" role="radiogroup" aria-label="Language / Язык">
-          <label data-tip="English"><input type="radio" name="language" value="en" aria-label="English"><span>EN</span></label>
-          <label data-tip="Русский"><input type="radio" name="language" value="ru" aria-label="Русский"><span>РУ</span></label>
-        </div>
-        <button id="refresh">↻ Check open tabs</button>
-        <small id="checkSchedule"><span></span><span></span></small>
+        <button id="refresh" type="button" aria-label="Check open tabs" data-tip="Check open tabs"><span aria-hidden="true">↻</span></button>
+        <span id="runControls" hidden><button id="pauseRun" type="button"></button><button id="cancelRun" type="button">■</button></span>
+        <div id="checkRun" hidden><button type="button" aria-haspopup="dialog" aria-controls="errorReport"></button><time></time><progress></progress></div>
+        <small id="checkSchedule"><span tabindex="0"></span><span></span><span hidden></span></small>
       </div>
       <button id="priceAlerts" type="button" aria-label="Price alerts" data-tip="Price alerts" aria-haspopup="dialog">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -38,7 +35,7 @@
           <h1>Your price intelligence</h1>
           <p id="subtitle">Loading your watchlist…</p>
         </div>
-        <div class="search-field"><input id="search" type="search" aria-label="Search products" placeholder="Search by product name or SKU" /><button id="clearSearch" type="button" aria-label="Clear search">×</button></div>
+        <div class="search-field"><input id="search" type="search" aria-label="Search products" placeholder="Search by product name" /><button id="clearSearch" type="button" aria-label="Clear search">×</button></div>
         <label class="filter"
           >Show
           <select id="range">
@@ -49,7 +46,8 @@
             <option value="choose">Choose dates…</option>
           </select></label
         >
-        <nav id="recent" aria-label="Recently opened products"></nav>
+        <div id="rangeChoices" popover="auto" role="group"></div>
+        <nav id="pinned" aria-label="Pinned products"></nav>
       </section>
       <section class="dashboard-grid">
         <aside id="overview" class="chart-column"></aside>
@@ -70,6 +68,15 @@
     >
     <div id="averageTip" role="tooltip" hidden></div>
     <div id="tooltip" class="point-tooltip" hidden></div>
+    <dialog id="errorReport" aria-labelledby="errorTitle" closedby="any">
+      <div class="settings-bar"><strong id="errorTitle"></strong><button type="button">×</button></div>
+      <div id="errorRows"></div>
+    </dialog>
+    <div id="chartSets" popover="auto" role="dialog" aria-labelledby="setsHeading">
+      <div class="settings-bar"><strong id="setsHeading"></strong><button type="button" id="closeSets">×</button></div>
+      <form id="setForm"><input id="setName" maxlength="80" required><button id="saveSet" type="submit"></button></form>
+      <div id="setList"></div>
+    </div>
     <dialog id="dateDialog" aria-labelledby="dateHeading" closedby="any">
       <form id="dateForm">
         <h2 id="dateHeading">Choose dates</h2>

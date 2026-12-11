@@ -1,4 +1,19 @@
 const russian = {
+  "Updates":"Обновления",
+  "Check for updates":"Проверить обновления",
+  "Install updates automatically":"Устанавливать обновления автоматически",
+  "Check a single product in the current Chrome profile": "Проверять один товар в текущем профиле Chrome",
+  "By default, a single check opens a background tab in this Chrome profile and closes it automatically.": "По умолчанию при проверке одного товара открывается фоновая вкладка в текущем профиле Chrome. После проверки она закроется автоматически.",
+  "Deleted products": "Корзина",
+  "Data compression": "Сжатие данных",
+  "Google Drive": "Google Drive",
+  "Backups": "Резервные копии",
+  "Prices & chart": "Цены и график",
+  "Notifications": "Уведомления",
+  "Browser profile": "Профиль браузера",
+  "Price checks": "Проверка цен",
+  "Interface": "Интерфейс",
+  "Run scheduled checks in the selected browser profile.": "Проверять цены по расписанию в выбранном профиле браузера.",
   "Default alert pause (days)": "Пауза уведомлений по умолчанию (в днях)",
   "Vertical chart scale": "Вертикальная шкала графика",
   "Fit to prices": "Автоматически по ценам",
@@ -8,7 +23,6 @@ const russian = {
   "Days": "Количество дней",
   "Pause alerts": "Приостановить",
   "General": "Основные",
-  "Data compression": "Сжатие данных",
   "Keep the first and last checks of each consecutive run with the same price and availability. Averages based on every check can change.": "В серии подряд идущих замеров с одинаковой ценой и наличием останутся первый и последний. Средняя по всем замерам может измениться.",
   "Compress history": "Сжать историю",
   "Download a full backup before compressing?": "Скачать полную резервную копию перед сжатием?",
@@ -16,7 +30,6 @@ const russian = {
   "Compress without backup": "Сжать без копии",
   "Simultaneous background tabs": "Фоновых вкладок одновременно",
   "Keep deleted products (months)": "Хранить удалённые товары (мес.)",
-  "Deleted products": "Удалённые товары",
   "Price alerts": "Ценовые уведомления",
   "Choose dates…": "Выбрать даты…",
   "Choose dates": "Выберите диапазон",
@@ -33,7 +46,8 @@ const russian = {
   "Product name length": "Длина названия товара (символов)",
   "Ozon Price Sentinel — Dashboard": "Ozon Price Sentinel — Панель",
   "Ozon dashboard": "Панель Ozon",
-  "↻ Check open tabs": "↻ Проверить вкладки",
+  "Check open tabs": "Проверить вкладки",
+  "Scroll the chart legend horizontally": "Горизонтальная прокрутка списка товаров под графиком",
   "Settings": "Настройки",
   "Your price intelligence": "Мониторинг цен",
   "Loading your watchlist…": "Загружаем товары…",
@@ -42,9 +56,9 @@ const russian = {
   "Last 7 days": "За 7 дней",
   "Last 30 days": "За 30 дней",
   "Last 90 days": "За 90 дней",
-  "Search by product name or SKU": "Найти по названию или артикулу",
+  "Search by product name": "Найти по названию",
   "Search products": "Поиск товаров",
-  "Recently opened products": "Недавно открытые товары",
+  "Pinned products": "Закреплённые товары",
   "Nothing is being watched yet": "Пока нет отслеживаемых товаров",
   "Open an Ozon product page and choose": "Откройте товар на Ozon и нажмите",
   "Track price": "Следить за ценой",
@@ -58,9 +72,9 @@ const russian = {
   "Dark": "Тёмное",
   "Near-minimum threshold": "Близость к минимальной цене",
   "Alert when a price is this percentage above its all-time recorded low.": "Уведомлять, когда цена превышает зафиксированный минимум не более чем на этот процент.",
-  "Alert warm-up period": "Период ожидания уведомлений",
-  "month(s)": "мес.",
-  "Prices are tracked immediately, but alerts wait for this many calendar months after you start tracking. Default: 1 month. Set 0 for alerts straight away.": "Цены записываются сразу. Уведомления включаются через указанное число календарных месяцев. По умолчанию — через месяц. Укажите 0, чтобы получать их сразу.",
+  "Alert warm-up (days)": "Период ожидания уведомлений (дней)",
+  "Tracking starts immediately. Set 0 to receive alerts right away.": "Цены записываются сразу. Укажите 0, чтобы получать уведомления с первого дня.",
+  "Keep forever": "Бессрочно",
   "Automatic check interval": "Интервал проверки",
   "Every 30 minutes": "Каждые 30 минут",
   "Every 2 hours": "Каждые 2 часа",
@@ -90,7 +104,12 @@ const russian = {
   "Export keeps products, all price history, targets, and settings in a local JSON file. Import replaces the current local data.": "Копия в формате JSON содержит товары, историю, целевые цены и настройки. При восстановлении копии текущие данные заменяются.",
   "Export settings only": "Экспортировать только настройки",
   "Export backup": "Сохранить копию",
-  "Import backup or Ozon export": "Импортировать копию или экспорт Ozon",
+  "The axis follows the largest price deviation.": "Верхняя граница зависит от наибольшего отклонения цены.",
+  "Keeps at least the chosen percentage in view.": "Шкала начинается с заданного диапазона и расширяется при росте цен.",
+  "Repeated prices count once.": "Каждая цена учитывается один раз, даже если встречалась чаще.",
+  "Repeated prices count on every check.": "Цена учитывается при каждом замере, включая повторные.",
+  "At 30%, the axis reaches at least +30%. A product at +40% extends the scale.": "При значении 30% шкала доходит как минимум до +30%. Если цена поднимется на 40% от минимума, шкала расширится.",
+  "Import": "Импорт",
   "Reset tracking data": "Сбросить данные",
   "Deletes your watchlist, price history and targets. Keeps your settings.": "Удаляет товары, историю и целевые цены. Настройки сохраняются.",
   "Save settings": "Сохранить настройки",
@@ -125,11 +144,11 @@ export async function initLanguage() {
   function apply(value) {
     language = value === "en" ? "en" : "ru";
     document.documentElement.lang = language;
-    switcher.querySelector(`input[value="${language}"]`).checked = true;
+    if (switcher) switcher.querySelector(`input[value="${language}"]`).checked = true;
     labels.forEach(update => update());
   }
   apply((await chrome.storage.local.get("language")).language);
-  switcher.onchange = event => navigator.locks.request("sentinel-state", () => chrome.storage.local.set({language: event.target.value}));
+  if (switcher) switcher.onchange = event => navigator.locks.request("sentinel-state", () => chrome.storage.local.set({language: event.target.value}));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.language) {
       apply(changes.language.newValue);

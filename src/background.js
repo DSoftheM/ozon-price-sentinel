@@ -1,6 +1,9 @@
+import "./action-status.js";
+import "./update-service.js";
+import { archiveAlert, alertKeys, migrateLastAlert } from "./alert-history.js";
 import "./drive-sync.js";
 import { compactProducts, productDigest } from "./compression.js";
-import { productAlertsEnabled, averagePrice, shortName, getState, saveState, idFor, rubles, alertsReadyAt } from "./store.js";
+import { historyCutoff, DEFAULTS, productAlertsEnabled, averagePrice, shortName, getState, saveState, idFor, rubles, alertsReadyAt } from "./store.js";
 import { mergeOzonExport } from "./import-ozon.js";
 
 // Opening every linked SKU at once causes Ozon to defer or throttle some price
@@ -41,25 +44,27 @@ scheduleTrashCleanup();
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.settings) {
     void runBackgroundCheckQueue();
-    if (changes.settings.newValue?.checkHours !== changes.settings.oldValue?.checkHours) void setAlarm(changes.settings.newValue?.checkHours ?? 3);
+    if (changes.settings.newValue?.checkHours !== changes.settings.oldValue?.checkHours) void migrateLastAlert();
+void reconcilePriceSchedule().then(reconcileTabRetry);
   }
+  if (area === "local" && (changes.headlessEnabled?.newValue || changes.settings?.newValue?.backgroundChecks === false))
+    void chrome.storage.local.remove("tabRetry");
   if (area === "local" && changes.trash) void scheduleTrashCleanup();
 });
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await removeInvalidLegacyVariants();
-  const { settings } = await getState();
-  await setAlarm(settings.checkHours);
-});
+chrome.runtime.onInstalled.addListener(removeInvalidLegacyVariants);
 chrome.runtime.onStartup.addListener(async () => {
+  await reconcilePriceSchedule();
   await removeInvalidLegacyVariants();
-  const { settings } = await getState();
-  await setAlarm(settings.checkHours);
 });
+// Also restore a missing alarm whenever Chrome wakes the service worker.
+void migrateLastAlert();
+void reconcilePriceSchedule().then(reconcileTabRetry);
 chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "price-check-retry") void reconcileTabRetry();
   if (a.name === "trash-expiry") void scheduleTrashCleanup();
   if (a.name === "price-alert-summary") void finishAlertBatch();
-  if (a.name === "price-check") refreshAll();
+  if (a.name === "price-check") void reconcilePriceSchedule(a.scheduledTime);
   if (a.name.startsWith(closeAlarmPrefix))
     void closeBackgroundCheck(Number(a.name.slice(closeAlarmPrefix.length)));
 });
@@ -69,10 +74,115 @@ chrome.action.onClicked.addListener(async () => {
   if (existing) await chrome.tabs.update(existing.id, { active: true });
   else await chrome.tabs.create({ url });
 });
+// Machine-local opt-in. Credentials and browser profiles never enter Drive sync.
+async function native(message) {
+  const result = await chrome.runtime.sendNativeMessage("local.pricesentinel", message);
+  if (!result?.ok) throw Error("Price Sentinel helper unavailable");
+  return result;
+}
+async function configureHelper(enabled = true) {
+  const {products,settings} = await getState();
+  const {priceCheckSchedule} = await chrome.storage.local.get("priceCheckSchedule");
+  const items = enabled ? Object.values(products).map(({id,url,variantId,variantUrl,variantLabel,variantValue}) =>
+    ({id,url,variantId,variantUrl,variantLabel,variantValue})) : [];
+  const interval = Math.max(30, Number(settings.checkHours)*60)*60000;
+  const next = priceCheckSchedule?.interval === interval ? priceCheckSchedule.next : Date.now()+interval;
+  return native({cmd:"config",enabled,items,auto:settings.backgroundChecks,limit:settings.backgroundTabLimit,interval,next});
+}
+async function headlessEnabled() {
+  return (await chrome.storage.local.get("headlessEnabled")).headlessEnabled === true;
+}
+function profileSignInState(info) {
+  if (!info.auth) return {};
+  const missingProfileLogins = ["Ozon", "Wildberries", "AliExpress"].filter((_, i) => !info.auth[i]?.missed && info.auth[i]?.status === "out");
+  return {missingProfileLogins};
+}
+async function pollHelper() {
+  if (!await headlessEnabled()) return;
+  await navigator.locks.request("sentinel-state", async ()=>{
+    if (!await headlessEnabled()) return;
+    const info=await native({cmd:"poll"});
+    const {lastFullCheckStartedAt=0}=await chrome.storage.local.get("lastFullCheckStartedAt");
+    await chrome.storage.local.set({...profileSignInState(info),helperProgress:info.progress||null,helperRetryAt:info.retryAt||null,helperNext:info.next, helperPending:info.pending,
+      lastFullCheckStartedAt:Math.max(lastFullCheckStartedAt,info.last||0)});
+    if(info.results.length){
+      const {products}=await getState();
+      if(!info.results.every(r=>r.manual) && !(await chrome.storage.session.get("alertBatch")).alertBatch)
+        await chrome.storage.session.set({alertBatch:{}});
+      for(const r of info.results){
+        const item=products[r.id];
+        if(!item || item.url!==r.url || r.at<item.createdAt) continue;
+        if(!(r.price>0)){
+          if(r.inStock===false)await markUnavailable(r.id,r.at);
+          continue;
+        }
+        await navigator.locks.request("price-history-update",()=>recordPrice({url:item.url,variantId:item.variantId,price:r.price,inStock:r.inStock},r.manual,r.at,r.id));
+      }
+      await native({cmd:"ack",count:info.results.length});
+    }
+    if((await chrome.storage.session.get("alertBatch")).alertBatch){
+      if(info.pending || info.results.length===100)
+        await chrome.alarms.create("price-alert-summary",{when:Date.now()+60000});
+      else await finishAlertBatch();
+    }
+    await chrome.storage.local.set({helperOffline:false});
+    if(info.pending || info.results.length===100) {
+      clearTimeout(pollTimer);
+      pollTimer=setTimeout(syncResults,3500);
+    }
+  });
+}
+let polling=false, pollTimer;
+async function syncResults(){
+  if(polling)return;
+  polling=true;
+  try{await pollHelper();}catch{await chrome.storage.local.set({helperOffline:true});}
+  finally{polling=false;}
+}
+async function startHelper(){
+  if(!await headlessEnabled())return;
+  if(!await chrome.alarms.get("helper-poll"))await chrome.alarms.create("helper-poll",{periodInMinutes:0.5});
+  try{await configureHelper();await syncResults();}catch{await chrome.storage.local.set({helperOffline:true});}
+}
+void startHelper();
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==="helper-poll")void startHelper();});
+let configTimer;
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area!=="local" || !(changes.products || changes.settings))return;
+  clearTimeout(configTimer);
+  configTimer=setTimeout(()=>void startHelper(),500);
+});
+
 let pendingMessages = Promise.resolve();
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message.type === "DRIVE_SYNC") return;
+  if (message.type === "DRIVE_SYNC" || message.type === "CHECK_RELEASE") return;
   pendingMessages = pendingMessages.then(() => navigator.locks.request("sentinel-state", async () => {
+    if (message.type === "CONTROL_CHECK") {
+      if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("dashboard.html") ||
+          !["pause","resume","cancel"].includes(message.action)) throw Error("Invalid check control");
+      if (message.engine === "helper") {
+        const info = await native({cmd:"control", action:message.action, started:message.started});
+        if ((message.action === "cancel" && !info.progress?.cancelled) ||
+            (message.action === "pause" && !info.progress?.paused)) throw Error("Update the checker");
+        await chrome.storage.local.set({helperProgress:info.progress,helperPending:info.pending,helperRetryAt:info.retryAt||null});
+        setTimeout(syncResults, 500);
+      } else await controlTabCheck(message.action, message.started);
+      respond({ok:true});
+      return;
+    }
+    if (message.type === "HELPER") {
+      if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("options.html")) throw Error("Settings only");
+      if(message.cmd==="enable"){
+        await configureHelper(message.enabled);
+        await chrome.storage.local.set({headlessEnabled:message.enabled,helperOffline:false});
+        if(message.enabled)void startHelper();
+        else await chrome.alarms.clear("helper-poll");
+      }
+      const info = await native({cmd:["login","finishLogin","auth"].includes(message.cmd)?message.cmd:"status"});
+      if (info.auth) await chrome.storage.local.set(profileSignInState(info));
+      respond(info);
+      return;
+    }
     if (message.type === "OPEN_PRODUCT_CHART") {
       const { products } = await getState();
       if (!Object.hasOwn(products, message.id)) throw new Error("Unknown product");
@@ -120,10 +230,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (message.type === "IMPORT_OZON") {
       if (sender.url !== chrome.runtime.getURL("options.html")) throw new Error("Open Settings to import");
-      const { products, settings } = await getState();
+      const { products } = await getState();
       const summary = mergeOzonExport(message.rows, products);
       await chrome.storage.local.set({ products });
-      await setAlarm(settings.checkHours);
       respond({ ok: true, ...summary });
       return;
     }
@@ -131,7 +240,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (sender.url !== chrome.runtime.getURL("options.html"))
         throw new Error("Open Settings to reset data");
       backgroundCheckQueue.length = 0;
-      await chrome.storage.local.remove(["products", "trash"]);
+      await migrateLastAlert();
+      await chrome.storage.local.remove(["products", "trash", ...await alertKeys()]);
       respond({ ok: true });
       return;
     }
@@ -146,17 +256,29 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         }).catch(() => closeBackgroundCheck(sender.tab.id));
         return;
       }
-      if (requested?.url?.startsWith("https://aliexpress.ru/") && requested.id !== message.product.variantId) {
-        await closeBackgroundCheck(sender.tab.id);
+      if ((requested?.id?.startsWith("wb-") || requested?.url?.startsWith("https://aliexpress.ru/")) && requested.id !== message.product.variantId) {
+        await closeBackgroundCheck(sender.tab.id,false,"variant");
         return;
       }
       const observation = applyBackgroundVariant(message.product, requested);
-      if (requested) await closeBackgroundCheck(sender.tab.id);
+      const checkedId=requested?.id || observation.variantId || idFor(observation.url);
+      if (requested) await closeBackgroundCheck(sender.tab.id,true);
+      await chrome.alarms.clear("tab-progress:"+checkedId);
+      await finishTab(checkedId,!observation.price,observation.inStock===false?"soldOut":"price");
       await record(observation, manualCheck === true || message.manualCheck === true);
       return;
     }
     if (message.type === "SOLD_OUT_WITHOUT_PRICE" || message.type === "CHECK_WITHOUT_PRICE") {
-      await closeBackgroundCheck(sender.tab?.id);
+      if(message.type==="SOLD_OUT_WITHOUT_PRICE"){
+        const request=await backgroundProduct(sender.tab?.id);
+        const id=request?.id||message.id;
+        if(id){
+          await chrome.alarms.clear("tab-progress:"+id);
+          await finishTab(id,false,"soldOut");
+          await markUnavailable(id,Date.now());
+        }
+        if(request)await closeBackgroundCheck(sender.tab.id,true);
+      }else await closeBackgroundCheck(sender.tab?.id,false,"price");
       return;
     }
     if (message.type === "IS_BACKGROUND_CHECK") {
@@ -167,15 +289,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type === "TRACK") {
       await track(message.product);
       respond({ ok: true });
-    }
-    if (message.type === "SET_PURCHASED") {
-      if (sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL("dashboard.html")) throw Error("Open the dashboard");
-      const { products = {} } = await chrome.storage.local.get("products");
-      if (!Object.hasOwn(products, message.id) || typeof message.purchased !== "boolean") throw Error("Invalid purchase status");
-      products[message.id].purchased = message.purchased;
-      await chrome.storage.local.set({ products });
-      respond({ ok: true });
-      return;
     }
     if (message.type === "PRODUCT_ALERTS") {
       await navigator.locks.request("price-history-update", async () => {
@@ -224,10 +337,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       respond({ ok: true });
     }
     if (message.type === "REFRESH_ONE") {
-      const { products } = await getState();
+      const { products, settings } = await getState();
       const product = Object.hasOwn(products, message.id) && products[message.id];
       if (!product?.url) throw new Error("Product is no longer tracked");
-      await openBackgroundCheck(product, true);
+      if(settings.singleUseHelper === true && await headlessEnabled()){
+        await configureHelper();
+        const run=await native({cmd:"run",id:product.id});
+        await chrome.storage.local.set({helperProgress:run.progress||null});
+        setTimeout(syncResults,3000);
+      } else {
+        if ((await chrome.storage.session.get("tabRun")).tabRun?.paused) throw Error("Resume the paused check first");
+        await beginTabs([product.id]);await openBackgroundCheck(product, true);
+      }
       respond({ ok: true });
       return;
     }
@@ -257,10 +378,35 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
-async function setAlarm(hours) {
-  await chrome.alarms.clear("price-check");
-  await chrome.alarms.create("price-check", {
-    periodInMinutes: Math.max(30, Number(hours) * 60),
+async function reconcilePriceSchedule(firedAt) {
+  const due = await navigator.locks.request("price-check-schedule", async () => {
+    const { settings, priceCheckSchedule: saved, lastFullCheckStartedAt } =
+      await chrome.storage.local.get(["settings", "priceCheckSchedule", "lastFullCheckStartedAt"]);
+    const interval = Math.max(30, (Number(settings?.checkHours) || DEFAULTS.checkHours) * 60) * 60000;
+    const alarm = await chrome.alarms.get("price-check");
+    const now = Date.now();
+    let next;
+    if (saved?.interval === interval) next = saved.next;
+    else if (saved) next = now + interval;
+    else {
+      // Migrate the previous periodic alarm, including checks missed before this update.
+      next = lastFullCheckStartedAt ? lastFullCheckStartedAt + interval
+        : firedAt ?? alarm?.scheduledTime;
+      if (!Number.isFinite(next)) {
+        const { products = {} } = await chrome.storage.local.get("products");
+        next = Object.keys(products).length ? now : now + interval;
+      }
+    }
+    const overdue = next <= now;
+    if (overdue) next = now + interval;
+    if (saved?.next !== next || saved.interval !== interval)
+      await chrome.storage.local.set({ priceCheckSchedule: { next, interval } });
+    if (alarm?.scheduledTime !== next || alarm.periodInMinutes)
+      await chrome.alarms.create("price-check", { when: next });
+    return overdue;
+  });
+  if (due && !await headlessEnabled()) await navigator.locks.request("sentinel-state",async()=>{
+    if (!(await chrome.storage.session.get("tabRun")).tabRun?.paused) await refreshAll();
   });
 }
 async function removeInvalidLegacyVariants() {
@@ -314,18 +460,54 @@ async function track(product) {
   } else await saveState(s);
   await record(product);
 }
+async function markUnavailable(id, at) {
+  await navigator.locks.request("price-history-update", async () => {
+    const {products, settings} = await getState();
+    const item = products[id];
+    if (!Object.hasOwn(products, id)) return;
+    const history = item.history || [];
+    if (history.some(point => point.at === at)) return;
+    const latest = !(item.lastChecked > at);
+    // Offline helper results can arrive after a newer observation. Use only
+    // a price that was already known at the time of the unavailable check.
+    const price = latest && item.price > 0 ? item.price
+      : history.findLast(point => point.at <= at && point.price > 0)?.price;
+    if (price > 0) {
+      history.push({at, price, inStock: false, carriedPrice: true});
+      if (!latest) history.sort((a,b) => a.at - b.at);
+      const cutoff = historyCutoff(settings, Date.now());
+      item.history = history.filter(point => point.at >= cutoff);
+    }
+    if (latest) {
+      item.lastChecked = at;
+      item.inStock = false;
+      item.nearMinAlerted = item.targetAlerted = false;
+    }
+    await chrome.storage.local.set({products});
+  });
+}
 function record(product, manualCheck = false) {
   return navigator.locks.request("price-history-update", () => recordPrice(product, manualCheck));
 }
-async function recordPrice(product, manualCheck) {
+async function recordPrice(product, manualCheck, observedAt, requestedId) {
   if (!product?.price || !product?.url) return;
   const s = await getState(),
-    id = product.variantId || idFor(product.url),
+    id = requestedId ?? (product.variantId || idFor(product.url)),
     item = s.products[id];
   if (!item) return;
   const previous = item.price,
     history = item.history || [],
-    now = Date.now();
+    now = observedAt ?? Date.now();
+  if(observedAt && history.some(x=>x.at===now))return;
+  if(observedAt && now < item.lastChecked){
+    history.push({price:product.price,at:now,...(product.inStock===false?{inStock:false}:{})});
+    const cutoff=historyCutoff(s.settings,Date.now());
+    item.history=history.filter(x=>x.at>=cutoff).sort((a,b)=>a.at-b.at);
+    item.min=Math.min(...item.history.map(x=>x.price));
+    item.closeToMin=item.price<=item.min*(1+s.settings.nearMinPercent/100);
+    await saveState(s);
+    return;
+  }
   // Keep every observation, including an unchanged price: the dashboard is a check log,
   // not only a record of price movements.
   history.push({ price: product.price, at: now, ...(product.inStock === false ? { inStock: false } : {}) });
@@ -334,14 +516,14 @@ async function recordPrice(product, manualCheck) {
   const target = item.target ?? Math.round(product.price * 0.9);
   const targetHit = product.price <= target;
   const alertReadyAt = alertsReadyAt(item, s.settings, now);
-  const alertsReady = productAlertsEnabled(item, now) && now >= alertReadyAt;
+  const alertsReady = product.inStock!==false && productAlertsEnabled(item, now) && now >= alertReadyAt;
   const crossedTarget =
     alertsReady &&
     s.settings.alertTarget && targetHit &&
     (!item.targetAlerted || (previous && previous > item.target));
   const becameNearMin =
     alertsReady && s.settings.alertNearMin && close && (manualCheck || (!item.nearMinAlerted && history.length > 1));
-  const cutoff = now - s.settings.historyDays * 86400000;
+  const cutoff = historyCutoff(s.settings, now);
   s.products[id] = {
     ...item,
     ...product,
@@ -349,6 +531,7 @@ async function recordPrice(product, manualCheck) {
     notificationsEnabled: item.notificationsEnabled !== false,
     alertsPausedUntil: item.alertsPausedUntil ?? null,
     price: product.price,
+    inStock: product.inStock ?? null,
     min,
     history: history.filter((x) => x.at >= cutoff),
     lastChecked: now,
@@ -379,7 +562,7 @@ async function recordPrice(product, manualCheck) {
 }
 async function notifyPrices(entries, russian, sound) {
   const lines = entries.map(entry => `${entry.title} · ${rubles(entry.price)} — ${entry.reason}`);
-  await chrome.storage.session.set({ latestPriceAlert: entries, latestPriceAlertAt: Date.now() });
+  await archiveAlert(entries);
   await chrome.notifications.create("ozon-price-summary", {
     type: "basic",
     iconUrl: chrome.runtime.getURL("icons/icon.png"),
@@ -397,7 +580,8 @@ async function finishAlertBatch() {
   await navigator.locks.request("price-alert-summary", async () => {
     const session = await chrome.storage.session.get(null);
     if (!session.alertBatch) return;
-    if (refreshesRunning || backgroundCheckQueue.length || activeBackgroundCheckTabs.size ||
+    const {headlessEnabled:enabled,helperPending}=await chrome.storage.local.get(["headlessEnabled","helperPending"]);
+    if (session.tabRun?.paused || (enabled && helperPending) || refreshesRunning || backgroundCheckQueue.length || activeBackgroundCheckTabs.size ||
         Object.keys(session).some(key => key.startsWith("price-check-tab:"))) {
       await chrome.alarms.create("price-alert-summary", { when: Date.now() + 30000 });
       return;
@@ -410,8 +594,127 @@ async function finishAlertBatch() {
     await chrome.storage.session.remove("alertBatch");
   });
 }
+// A completed full check gets one retry window before the next full check.
+async function reconcileTabRetry() {
+  let retryIds;
+  await navigator.locks.request("tab-retry", async () => {
+    const {tabRetry, priceCheckSchedule, headlessEnabled, settings, products = {}} =
+      await chrome.storage.local.get(["tabRetry", "priceCheckSchedule", "headlessEnabled", "settings", "products"]);
+    if (!tabRetry) return;
+    const now = Date.now();
+    const deadline = Math.min(tabRetry.deadline, priceCheckSchedule?.next ?? Infinity);
+    if (!headlessEnabled && settings?.backgroundChecks !== false && now < deadline) {
+      const when = (tabRetry.finished + deadline) / 2;
+      if (now < when) {
+        await chrome.alarms.create("price-check-retry", {when});
+        return;
+      }
+      retryIds = tabRetry.errors.filter(({id, at}) => products[id] && !(products[id].lastChecked >= at)).map(e => e.id);
+    }
+    await chrome.storage.local.remove("tabRetry");
+  });
+  if (retryIds?.length) await navigator.locks.request("sentinel-state",async()=>{
+    if (!(await chrome.storage.session.get("tabRun")).tabRun?.paused) await checkProducts(false, new Set(retryIds));
+  });
+}
+// Keep regular-tab progress across service-worker sleeps.
+async function tabProgress(change) {
+  await navigator.locks.request("tab-progress",async()=>{
+    const {tabRun}=await chrome.storage.session.get("tabRun");
+    const run=change(tabRun);
+    if(!run)return;
+    const done=run.total-run.waiting.length;
+    const progress={paused:!!run.paused,started:run.started,total:run.total,done,failed:run.failed,errors:run.errors,unavailable:run.unavailable};
+    if(done===run.total) {
+      progress.finished=Date.now();
+      const errors = run.errors?.filter(e => run.fullIds?.includes(e.id));
+      if (errors?.length) {
+        const {priceCheckSchedule} = await chrome.storage.local.get("priceCheckSchedule");
+        if (priceCheckSchedule?.next > progress.finished) {
+          await chrome.storage.local.set({tabRetry:{finished:progress.finished, deadline:priceCheckSchedule.next, errors}});
+          await chrome.alarms.create("price-check-retry",{when:(progress.finished + priceCheckSchedule.next)/2});
+        }
+      }
+    }
+    await chrome.storage.session.set({tabRun:progress.finished?null:run,tabProgress:progress});
+  });
+}
+function beginTabs(ids, full = false){
+  return tabProgress(run=>{
+    const next=run||{started:Date.now(),total:0,waiting:[],failed:0};
+    if (full) next.fullIds = [...new Set([...(next.fullIds || []), ...ids])];
+    for(const id of ids)if(!next.waiting.includes(id)){next.waiting.push(id);next.total++;}
+    return next;
+  });
+}
+async function controlTabCheck(action, started) {
+  await navigator.locks.request("open-price-check-tabs", async () => {
+    let waiting;
+    await navigator.locks.request("tab-progress", async () => {
+      const {tabRun, tabProgress} = await chrome.storage.session.get(["tabRun","tabProgress"]);
+      if (!tabRun || tabRun.started !== started) throw Error("Check already finished");
+      waiting = tabRun.waiting;
+      if (action === "cancel") {
+        backgroundCheckQueue.length = 0;
+        await chrome.storage.session.set({tabRun:null, tabProgress:{...tabProgress,paused:false,cancelled:true,finished:Date.now()}});
+      } else {
+        if (!!tabRun.paused === (action === "pause")) return;
+        tabRun.paused = action === "pause";
+        if (tabRun.paused) {
+          tabRun.parked = backgroundCheckQueue.splice(0).map(({id,manualCheck}) => ({id,manualCheck}));
+        } else {
+          const {products} = await getState();
+          for (const {id,manualCheck} of tabRun.parked || []) {
+            if (!waiting.includes(id)) continue;
+            if (products[id]) backgroundCheckQueue.push({...products[id],manualCheck});
+            else tabRun.waiting = tabRun.waiting.filter(item => item !== id);
+          }
+          delete tabRun.parked;
+        }
+        const finished = !tabRun.waiting.length;
+        await chrome.storage.session.set({tabRun:finished ? null : tabRun,
+          tabProgress:{...tabProgress, paused:tabRun.paused, total:tabProgress.done+tabRun.waiting.length,
+            ...(finished ? {finished:Date.now()} : {})}});
+      }
+    });
+    if (action === "cancel") {
+      const session = await chrome.storage.session.get(null);
+      await Promise.all(waiting.map(id=>chrome.alarms.clear("tab-progress:"+id)));
+      for (const key of Object.keys(session).filter(key=>key.startsWith("price-check-tab:")))
+        await closeBackgroundCheck(Number(key.slice("price-check-tab:".length)),true);
+    }
+  });
+  if (action === "resume") void runBackgroundCheckQueue();
+}
+function finishTab(id,failed=false,reason="price"){
+  return tabProgress(run=>{
+    if(!run?.waiting.includes(id))return;
+    run.waiting=run.waiting.filter(x=>x!==id);
+    if(reason==="soldOut")(run.unavailable??=[]).push({id,at:Date.now(),reason});
+    else if(failed){
+      run.failed++;
+      (run.errors??=[]).push({id,reason,at:Date.now()});
+    }
+    return run;
+  });
+}
+chrome.alarms.onAlarm.addListener(a=>{
+  if(a.name.startsWith("tab-progress:"))void finishTab(a.name.slice(13),true,"timeout");
+});
 let refreshesRunning = 0;
 async function refreshAll(manualCheck = false) {
+  if (!await headlessEnabled() && (await chrome.storage.session.get("tabRun")).tabRun?.paused) return;
+  await chrome.storage.local.remove("tabRetry");
+  if(await headlessEnabled()){
+    await configureHelper();
+    const run=await native({cmd:"run"});
+    await chrome.storage.local.set({helperProgress:run.progress||null});
+    await chrome.storage.local.set({lastFullCheckStartedAt:Date.now()});
+    await chrome.storage.session.set({alertBatch:(await chrome.storage.session.get("alertBatch")).alertBatch||{}});
+    await chrome.alarms.create("price-alert-summary",{when:Date.now()+60000});
+    setTimeout(syncResults,3000);
+    return;
+  }
   refreshesRunning++;
   try {
     await chrome.storage.local.set({ lastFullCheckStartedAt: Date.now() });
@@ -425,29 +728,41 @@ async function refreshAll(manualCheck = false) {
     refreshesRunning--;
   }
 }
-async function checkProducts(manualCheck = false) {
+async function checkProducts(manualCheck = false, retryIds = null) {
   const { products, settings } = await getState();
-  for (const product of Object.values(products)) {
+  if (retryIds && (!settings.backgroundChecks || await headlessEnabled())) return;
+  const list=Object.values(products).filter(p => !retryIds || retryIds.has(p.id));
+  const all=manualCheck || settings.backgroundChecks;
+  if(all)await beginTabs(list.map(p=>p.id), !retryIds);
+  for (const product of list) {
     try {
-      const ali = product.url?.startsWith("https://aliexpress.ru/item/");
+      const url = new URL(product.url);
+      const option = product.id.startsWith("wb-") ? "size" : url.hostname === "aliexpress.ru" ? "sku_id" : null;
       const tabs = await chrome.tabs.query({
-        url: ali ? new URL(product.url).origin + new URL(product.url).pathname + "*" : `https://www.ozon.ru/product/*${product.id}*`,
+        url: option ? url.origin + url.pathname + "*" : `https://www.ozon.ru/product/*${product.id}*`,
       });
-      const tab = ali ? tabs.find(t => new URL(t.url).searchParams.get("sku_id") === new URL(product.url).searchParams.get("sku_id")) : tabs[0];
+      const tab = option ? tabs.find(t => new URL(t.url).searchParams.get(option) === url.searchParams.get(option)) : tabs[0];
       if (tab) {
+        if(!all)await beginTabs([product.id]);
+        await chrome.alarms.create("tab-progress:"+product.id,{when:Date.now()+30000});
         await chrome.tabs.sendMessage(
           tab.id,
           product.variantId
             ? { type: "EXTRACT_VARIANT", product, manualCheck }
             : { type: "EXTRACT", manualCheck },
-        ).catch(() => openBackgroundCheck(product, manualCheck));
+        ).catch(async()=>{
+          await chrome.alarms.clear("tab-progress:"+product.id);
+          await openBackgroundCheck(product,manualCheck);
+        });
         continue;
       }
       // Always retry items that have not received their first observation,
       // even if scheduled background checks are disabled.
-      if (manualCheck || settings.backgroundChecks || !product.price)
+      if (all || !product.price){
+        if(!all)await beginTabs([product.id]);
         await openBackgroundCheck(product, manualCheck);
-    } catch (_) {}
+      }
+    } catch (_) {await finishTab(product.id,true,"tab");}
   }
 }
 async function openBackgroundCheck(product, manualCheck = false) {
@@ -474,6 +789,7 @@ function runBackgroundCheckQueue() {
       const { settings } = await chrome.storage.local.get("settings");
       const limit = Math.max(1, Math.min(10, Math.trunc(settings?.backgroundTabLimit) || 2));
       const session = await chrome.storage.session.get(null);
+      if (session.tabRun?.paused) return;
       const openCount = Object.keys(session).filter(key => key.startsWith("price-check-tab:")).length;
       if (openCount >= limit) return;
       const product = backgroundCheckQueue.shift();
@@ -492,6 +808,7 @@ function runBackgroundCheckQueue() {
         setTimeout(() => closeBackgroundCheck(tab.id), 10000);
         await chrome.tabs.update(tab.id, { url: product.url });
       } catch (_) {
+        await finishTab(product.id,true,"tab");
         if (tabId != null) await closeBackgroundCheck(tabId);
       }
     }
@@ -528,9 +845,11 @@ async function backgroundProduct(tabId) {
   const key = "price-check-tab:" + tabId;
   return (await chrome.storage.session.get(key))[key] || null;
 }
-async function closeBackgroundCheck(tabId) {
+async function closeBackgroundCheck(tabId,observed=false,reason="timeout") {
   if (!tabId) return;
-  if (!activeBackgroundCheckTabs.has(tabId) && !(await backgroundProduct(tabId))) return;
+  const entry=await backgroundProduct(tabId);
+  if (!activeBackgroundCheckTabs.has(tabId) && !entry) return;
+  if(entry && !observed)await finishTab(entry.id,true,reason);
   try {
     await chrome.tabs.remove(tabId);
   } catch {

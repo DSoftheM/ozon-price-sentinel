@@ -7,7 +7,7 @@ const prefix = "ozon-sentinel-v1-";
 const poll = "sentinel-drive-poll", push = "sentinel-drive-push";
 const equals = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 
-async function authorize(client, interactive) {
+async function authorize(client, interactive, email) {
   const cached = (await chrome.storage.session.get("driveToken")).driveToken;
   if (!interactive && cached?.client === client && cached.until > Date.now()) return cached.token;
   const redirect = chrome.identity.getRedirectURL("drive");
@@ -15,6 +15,7 @@ async function authorize(client, interactive) {
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({client_id:client,redirect_uri:redirect,response_type:"token",scope,state:nonce,
     prompt:interactive ? "select_account" : "none"});
+  if (!interactive && email) url.searchParams.set("login_hint", email);
   const result = new URL(await chrome.identity.launchWebAuthFlow({url:url.href,interactive,
     ...(!interactive && {abortOnLoadForNonInteractive:false,timeoutMsForNonInteractive:15000})}));
   const fragment = new URLSearchParams(result.hash.slice(1));
@@ -24,10 +25,22 @@ async function authorize(client, interactive) {
   await chrome.storage.session.set({driveToken:{client,token,until:Date.now() + (Number(fragment.get("expires_in"))-90)*1000}});
   return token;
 }
-function drive(token) {
+function drive(token, config) {
   return async (path, options = {}) => {
-    const res = await fetch(api+path,{...options,signal:AbortSignal.timeout(25000),
+    const send = () => fetch(api+path,{...options,signal:AbortSignal.timeout(25000),
       headers:{Authorization:"Bearer "+token,...options.headers}});
+    let res = await send();
+    if(res.status===401 && config){
+      await chrome.storage.session.remove("driveToken");
+      token=await authorize(config.client,false,config.email);
+      // Verify the account before replaying any request, including writes.
+      const user=await account(drive(token));
+      if(user.permissionId!==config.account){
+        await chrome.storage.session.remove("driveToken");
+        throw Error("Select the previously connected Google account");
+      }
+      res=await send();
+    }
     if (!res.ok) {
       if (res.status===401) await chrome.storage.session.remove("driveToken");
       const details = await res.json().catch(() => null);
@@ -120,7 +133,7 @@ async function run(action, payload={}) {
     try {
       const client=action==="connect" ? payload.client.trim() : config.client;
       if(!/^[\w-]+\.apps\.googleusercontent\.com$/.test(client)) throw Error("Invalid OAuth Client ID");
-      const request=drive(await authorize(client,action==="connect"));
+      const request=drive(await authorize(client,action==="connect",config?.email),action==="connect"?null:config);
       if(action==="connect") {
         const user=await account(request);
         const {driveOwner}=await local.get("driveOwner");
@@ -140,6 +153,7 @@ async function run(action, payload={}) {
       }
       await synchronize(config,request);
     } catch(error) {
+      if(action==="connect" || /account mismatch|Select the .*account/.test(error.message)) await chrome.storage.session.remove("driveToken");
       await local.set({driveError:error.message});
       throw error;
     }
@@ -153,12 +167,24 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
 chrome.alarms.onAlarm.addListener(a=>{
   if([poll,push].includes(a.name)) run("sync").catch(()=>{});
 });
-chrome.runtime.onStartup.addListener(async()=>{
-  if((await local.get("driveConfig")).driveConfig) {
-    await chrome.alarms.create(poll,{periodInMinutes:5});
+// Reloading an unpacked extension clears session storage. Restore the
+// schedule even when Chrome doesn't emit onStartup or onInstalled.
+async function restoreDrive(){
+  await navigator.locks.request("sentinel-drive-restore", async()=>{
+    const {driveConfig}=await local.get("driveConfig");
+    if(!driveConfig)return;
+    const alarm=await chrome.alarms.get(poll);
+    const {driveRestored}=await chrome.storage.session.get("driveRestored");
+    if(!alarm || alarm.periodInMinutes!==5)
+      await chrome.alarms.create(poll,{periodInMinutes:5});
+    if(driveRestored && alarm)return;
+    await chrome.storage.session.set({driveRestored:true});
     await run("sync").catch(()=>{});
-  }
-});
+  });
+}
+chrome.runtime.onStartup.addListener(restoreDrive);
+chrome.runtime.onInstalled.addListener(restoreDrive);
+void restoreDrive();
 chrome.storage.onChanged.addListener(async(changes,area)=>{
   if(area!=="local" || changes.driveReplica || !Object.keys(changes).some(k=>stateKeys.includes(k)||isViewKey(k))) return;
   if((await local.get("driveConfig")).driveConfig && !await chrome.alarms.get(push))
